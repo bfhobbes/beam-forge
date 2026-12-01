@@ -153,6 +153,7 @@ dependencies = [
  "dxf",
  "flate2",
  "fontdb",
+ "roxmltree 0.21.2",
  "rustybuzz",
  "serde",
  "serde_json",

@@ -15,6 +15,13 @@ use crate::files;
 
 const LIBRARY_FILES: &[files::Filter] = &[("Beam Forge material library", &["json"])];
 
+/// What Import accepts: a Beam Forge library or a LightBurn one.
+const IMPORT_FILES: &[files::Filter] = &[
+    ("Material library", &["json", "clb"]),
+    ("Beam Forge material library", &["json"]),
+    ("LightBurn material library", &["clb"]),
+];
+
 /// A saved preset (with the id it was given) and the library it is now in.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -141,8 +148,9 @@ pub async fn presets_export<R: Runtime>(
     .await
 }
 
-/// Asks for a library file and merges it into the profile's library:
-/// presets with an id already there replace it. Null if the user cancelled.
+/// Asks for a library file (Beam Forge `.json` or LightBurn `.clb`) and
+/// merges it into the profile's library: presets with an id already there
+/// replace it. Null if the user cancelled.
 #[tauri::command]
 pub async fn presets_import<R: Runtime>(
     app: AppHandle<R>,
@@ -151,7 +159,7 @@ pub async fn presets_import<R: Runtime>(
     blocking(move || {
         let path = match Presets::picked(&app) {
             Some(path) => path,
-            None => match files::pick_file(&app, "Import material library", LIBRARY_FILES) {
+            None => match files::pick_file(&app, "Import material library", IMPORT_FILES) {
                 Some(path) => path,
                 None => return Ok(None),
             },
