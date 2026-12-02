@@ -53,6 +53,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
             art::art_catalog,
             art::art_item,
             art::art_add,
+            art::art_import_lightburn,
             art::art_save,
             art::art_delete_item,
             art::art_delete_library,
@@ -1651,6 +1652,17 @@ EOF
         assert_eq!(
             catalog["libraries"][1]["items"].as_array().unwrap().len(),
             1
+        );
+        let junk = dir.join("junk.lbart");
+        std::fs::write(&junk, b"nope").unwrap();
+        state.pick(vec![junk]);
+        let imported = call(&window, "art_import_lightburn", json!({})).unwrap();
+        assert_eq!(imported["libraries"], json!([]));
+        assert!(
+            imported["failed"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("junk.lbart: This isn't a LightBurn art library")
         );
         let refused = call(&window, "art_delete_library", json!({ "id": "built-in" }));
         assert!(refused.unwrap_err().as_str().unwrap().contains("built-in"));

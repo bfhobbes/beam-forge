@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ArtAdded } from "#lib/bindings/art/ArtAdded.js";
 import type { ArtCatalog } from "#lib/bindings/art/ArtCatalog.js";
+import type { ArtImported } from "#lib/bindings/art/ArtImported.js";
 import type { ArtItem } from "#lib/bindings/art/ArtItem.js";
 import type { ArtTarget } from "#lib/bindings/art/ArtTarget.js";
 import type { SavedArt } from "#lib/bindings/art/SavedArt.js";
@@ -17,6 +18,11 @@ export interface ArtAdapter {
   item(library: string, id: string): Promise<ArtItem>;
   /** Asks for SVG/DXF files, or a folder of them, and copies them in; null if cancelled. */
   add(target: ArtTarget, folder: boolean): Promise<ArtAdded | null>;
+  /**
+   * Asks for LightBurn art libraries (`.lbart`) and imports each as its own
+   * library, replacing an earlier import of the same file; null if cancelled.
+   */
+  importLightBurn(): Promise<ArtImported | null>;
   /** Saves paths (a flattened selection) as a new item. */
   save(target: ArtTarget, name: string, category: string, paths: ImportedPath[]): Promise<SavedArt>;
   deleteItem(library: string, id: string): Promise<ArtCatalog>;
@@ -28,6 +34,7 @@ export const desktopArt: ArtAdapter = {
   catalog: () => invoke<ArtCatalog>("art_catalog"),
   item: (library, id) => invoke<ArtItem>("art_item", { library, id }),
   add: (target, folder) => invoke<ArtAdded | null>("art_add", { target, folder }),
+  importLightBurn: () => invoke<ArtImported | null>("art_import_lightburn"),
   save: (target, name, category, paths) =>
     invoke<SavedArt>("art_save", { target, name, category, paths }),
   deleteItem: (library, id) => invoke<ArtCatalog>("art_delete_item", { library, id }),
@@ -45,6 +52,7 @@ export const previewArt: ArtAdapter = {
   catalog: async () => ({ libraries: [], problems: [] }),
   item: unavailable,
   add: unavailable,
+  importLightBurn: unavailable,
   save: unavailable,
   deleteItem: unavailable,
   deleteLibrary: unavailable,

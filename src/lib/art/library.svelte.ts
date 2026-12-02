@@ -40,14 +40,22 @@ function key(library: string, id: string): string {
   return `${library}\u0000${id}`;
 }
 
-/** Items in order, grouped by category in order of first appearance. */
+/**
+ * Items in order, grouped by category in order of first appearance. A
+ * library with no categories at all (a LightBurn import) is one group named
+ * "", which the panel shows without a heading; otherwise uncategorised items
+ * are "Other".
+ */
 function byCategory(items: readonly ArtItemInfo[]): ArtCategory[] {
   const categories = new Map<string, ArtItemInfo[]>();
   for (const item of items) {
-    const name = item.category || "Uncategorised";
-    categories.set(name, [...(categories.get(name) ?? []), item]);
+    categories.set(item.category, [...(categories.get(item.category) ?? []), item]);
   }
-  return [...categories].map(([name, list]) => ({ name, items: list }));
+  const named = categories.size > 1;
+  return [...categories].map(([name, list]) => ({
+    name: name || (named ? "Other" : ""),
+    items: list,
+  }));
 }
 
 /**
@@ -182,6 +190,37 @@ export class ArtLibraryStore {
       this.notice = { kind: "done", text: `Added ${items} to “${result.library.name}”.${notes}` };
       return result.library.id;
     });
+  }
+
+  /**
+   * Asks for LightBurn art libraries and imports them. Whether any art came
+   * in; `notice` says what was imported, replaced and left out.
+   */
+  async importLightBurn(): Promise<boolean> {
+    const done = await this.#change(async () => {
+      const result = await this.#adapter.importLightBurn();
+      if (!result) return false;
+      for (const added of result.libraries) {
+        this.#replaceLibrary(added.library);
+        // A re-import reuses item ids for new art: forget the old geometry.
+        for (const k of this.#items.keys()) {
+          if (k.startsWith(key(added.library.id, ""))) this.#items.delete(k);
+        }
+      }
+      const lines = result.libraries.map((added) => {
+        const items = `${added.added} ${added.added === 1 ? "item" : "items"}`;
+        const replaced = added.replaced ? `, replacing ${added.replaced} from before` : "";
+        const notes = added.notes.length ? ` ${added.notes.join(" ")}` : "";
+        return `Imported ${items} into “${added.library.name}”${replaced}.${notes}`;
+      });
+      const failed = result.failed.map((reason) => `Couldn’t import ${reason}`);
+      this.notice = {
+        kind: result.libraries.length > 0 ? "done" : "error",
+        text: [...lines, ...failed].join(" "),
+      };
+      return result.libraries.length > 0;
+    });
+    return done ?? false;
   }
 
   /** Whether some objects are selected to save. */

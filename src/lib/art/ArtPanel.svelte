@@ -195,7 +195,7 @@
       {/if}
       {#each section.categories as category (category.name)}
         <div class="flex flex-col gap-1">
-          <h4 class="text-xs text-muted-foreground">{category.name}</h4>
+          {#if category.name}<h4 class="text-xs text-muted-foreground">{category.name}</h4>{/if}
           <ul class="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-1.5">
             {#each category.items as item (item.id)}
               {@const armed = confirming === `${library.id}/${item.id}`}
