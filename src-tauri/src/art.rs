@@ -1,13 +1,15 @@
 //! Art library commands over `bf_core::art`. User libraries are stored in
 //! `art/` in the app data directory, next to `presets/`; the built-in set
-//! is part of the build. Reading and writing libraries runs off the main
-//! thread, since a library of many drawings can be large.
+//! is part of the build. LightBurn `.lbart` libraries import as user
+//! libraries. Reading and writing libraries runs off the main thread, since
+//! a library of many drawings can be large.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use bf_core::art::{
-    ART_EXTENSIONS, ArtAdded, ArtCatalog, ArtItem, ArtItemInfo, ArtLibraryInfo, ArtStore, ArtTarget,
+    ART_EXTENSIONS, ArtAdded, ArtCatalog, ArtImported, ArtItem, ArtItemInfo, ArtLibraryInfo,
+    ArtStore, ArtTarget,
 };
 use bf_core::import::ImportedPath;
 use serde::Serialize;
@@ -17,6 +19,7 @@ use ts_rs::TS;
 use crate::files;
 
 const ART_FILES: &[files::Filter] = &[("SVG or DXF", ART_EXTENSIONS)];
+const LIGHTBURN_FILES: &[files::Filter] = &[("LightBurn art library", &["lbart"])];
 
 /// A saved item and the library it is now in.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -117,6 +120,28 @@ pub async fn art_add<R: Runtime>(
             .add_files(&target, &paths)
             .map(Some)
             .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Asks for LightBurn art libraries (`.lbart`) and imports each as a
+/// library named after its file, replacing what an earlier import of the
+/// same file brought in. Null if the user cancelled.
+#[tauri::command]
+pub async fn art_import_lightburn<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<ArtImported>, String> {
+    blocking(move || {
+        let paths = match Art::picked(&app) {
+            Some(paths) => paths,
+            None => {
+                match files::pick_files(&app, "Import LightBurn art libraries", LIGHTBURN_FILES) {
+                    Some(paths) => paths,
+                    None => return Ok(None),
+                }
+            }
+        };
+        Ok(Some(Art::store(&app)?.import_lightburn_files(&paths)))
     })
     .await
 }

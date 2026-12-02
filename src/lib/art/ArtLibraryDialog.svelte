@@ -58,6 +58,12 @@
     } else if (artLibrary.notice?.kind === "error") problem = artLibrary.notice.text;
   }
 
+  async function importLightBurn() {
+    problem = "";
+    if (await artLibrary.importLightBurn()) artDialog.close();
+    else if (artLibrary.notice?.kind === "error") problem = artLibrary.notice.text;
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
     problem = "";
@@ -113,6 +119,22 @@
         </label>
       {/if}
       {#if problem}<p role="alert" class="text-sm text-destructive">{problem}</p>{/if}
+      {#if mode === "add"}
+        <div class="flex items-center gap-2 border-t pt-3 text-sm text-muted-foreground">
+          <p class="min-w-0 flex-1">
+            LightBurn art libraries (.lbart) import as their own library.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={artLibrary.busy}
+            onclick={importLightBurn}
+          >
+            Import LightBurn…
+          </Button>
+        </div>
+      {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" onclick={() => artDialog.close()}>Cancel</Button>
         {#if mode === "save"}

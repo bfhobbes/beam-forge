@@ -2,7 +2,7 @@
 import type { ArtLibraryInfo } from "./ArtLibraryInfo";
 
 /**
- * What adding files did.
+ * What adding files or importing a library did.
  */
 export type ArtAdded = { 
 /**
@@ -10,7 +10,11 @@ export type ArtAdded = {
  */
 library: ArtLibraryInfo, added: number, 
 /**
- * Files left out, and DXFs read in millimetres because they didn't say,
- * each worded for the user.
+ * Items an import replaced: those from an earlier import of the same file.
+ */
+replaced: number, 
+/**
+ * Files and shapes left out, and DXFs read in millimetres because they
+ * didn't say, each worded for the user.
  */
 notes: Array<string>, };

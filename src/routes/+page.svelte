@@ -86,6 +86,18 @@
         },
       },
       {
+        id: "art.import-lightburn",
+        title: "Import LightBurn art library…",
+        group: "Art",
+        keywords: ["lbart", "lightburn", "clip art", "library", "import"],
+        enabled: () => artLibrary.available,
+        hint: "The art library needs the desktop app",
+        run: () => {
+          inspectorTab = "art";
+          void artLibrary.importLightBurn();
+        },
+      },
+      {
         id: "art.save-selection",
         title: "Save selection to art library…",
         group: "Art",

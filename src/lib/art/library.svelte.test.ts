@@ -76,7 +76,30 @@ function fakeAdapter() {
       return {
         library: info(id),
         added: 1,
+        replaced: 0,
         notes: ["line.dxf: no units given, read in millimetres."],
+      };
+    },
+    importLightBurn: async () => {
+      const id = "lightburn-stars";
+      const replaced = users.get(id)?.items.length ?? 0;
+      const version = replaced ? 2 : 1;
+      users.set(id, {
+        name: "Stars",
+        items: [
+          { id: "lightburn-0", name: `Star v${version}`, category: "", paths: [square(version)] },
+        ],
+      });
+      return {
+        libraries: [
+          {
+            library: info(id),
+            added: 1,
+            replaced,
+            notes: ["Left out 1 item with only images: Photo."],
+          },
+        ],
+        failed: ["BMP.lbart: Nothing in it can be cut as vectors."],
       };
     },
     save: async (target, name, category, paths) => {
@@ -183,6 +206,36 @@ describe("the art library", () => {
     const saved = await store.item(shop!, items[1].id);
     expect(saved.paths).toHaveLength(1);
     expect(editor.doc.objects).toHaveLength(1);
+  });
+
+  it("imports LightBurn libraries, forgetting replaced items' old geometry", async () => {
+    const { store } = setup();
+    expect(await store.importLightBurn()).toBe(true);
+    expect(store.notice).toEqual({
+      kind: "done",
+      text:
+        "Imported 1 item into “Stars”. Left out 1 item with only images: Photo. " +
+        "Couldn’t import BMP.lbart: Nothing in it can be cut as vectors.",
+    });
+    const first = await store.item("lightburn-stars", "lightburn-0");
+    expect(first.name).toBe("Star v1");
+    // No categories: one group without a heading.
+    const stars = store.sections.find((section) => section.library.id === "lightburn-stars")!;
+    expect(stars.categories.map((category) => category.name)).toEqual([""]);
+
+    await store.importLightBurn();
+    expect(store.notice?.text).toContain("Imported 1 item into “Stars”, replacing 1 from before.");
+    expect((await store.item("lightburn-stars", "lightburn-0")).name).toBe("Star v2");
+    expect(store.userLibraries).toHaveLength(1);
+  });
+
+  it("names uncategorised items Other when a library also has categories", async () => {
+    const { store } = setup();
+    const id = (await store.add({ kind: "new", name: "Shop" }, false))!;
+    await store.place("built-in", "square", { x: 0, y: 0 });
+    await store.saveSelection({ kind: "existing", id }, "Loose", "");
+    const shop = store.sections.find((section) => section.library.id === id)!;
+    expect(shop.categories.map((category) => category.name)).toEqual(["Logos", "Other"]);
   });
 
   it("deletes user items and libraries", async () => {
