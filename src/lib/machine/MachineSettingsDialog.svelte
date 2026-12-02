@@ -6,7 +6,7 @@
   import LaserModeWarning from "./LaserModeWarning.svelte";
   import ProfileEditor from "./ProfileEditor.svelte";
   import SettingsTable from "./SettingsTable.svelte";
-  import { machineSettings } from "./settings.svelte.js";
+  import { machineSettings, NOT_CONFIGURABLE } from "./settings.svelte.js";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
   let tab = $state("profile");
@@ -58,11 +58,15 @@
       </Tabs.Content>
       <Tabs.Content value="settings" class="max-h-[55vh] overflow-y-auto">
         {#if connected}
-          <div class="mb-2 flex justify-end">
+          <div class="mb-2 flex items-center justify-end gap-3">
+            {#if !machineSettings.configurable}
+              <p class="text-xs text-muted-foreground">{NOT_CONFIGURABLE}</p>
+            {/if}
             <Button
               size="sm"
               variant="outline"
-              disabled={machineSettings.loading}
+              disabled={machineSettings.loading || !machineSettings.configurable}
+              title={machineSettings.configurable ? undefined : NOT_CONFIGURABLE}
               onclick={() => machineSettings.read()}
             >
               <RefreshCw class={machineSettings.loading ? "animate-spin" : ""} />Read again

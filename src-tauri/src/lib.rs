@@ -226,6 +226,20 @@ mod ipc_tests {
             .map(|body| body.deserialize::<Value>().unwrap())
     }
 
+    /// Reads the settings once the machine reports itself idle: until then
+    /// `machine_settings` refuses.
+    fn settings_when_ready(window: &tauri::WebviewWindow<MockRuntime>) -> Value {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match call(window, "machine_settings", json!({})) {
+                Ok(read) => return read,
+                Err(error) => assert!(Instant::now() < deadline, "{error}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Held while binding a port, so a port one test freed on purpose
     /// can't be handed to another test's simulator before it is used.
     static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -815,8 +829,7 @@ EOF
         )
         .unwrap();
 
-        let read =
-            call(&window, "machine_settings", json!({})).unwrap_or_else(|error| panic!("{error}"));
+        let read = settings_when_ready(&window);
         let setting = |read: &Value, number: u64| {
             read["settings"]
                 .as_array()
@@ -934,7 +947,7 @@ EOF
         .unwrap();
 
         // Connecting creates the profile, with the checklist offered.
-        let read = call(&window, "machine_settings", json!({})).unwrap();
+        let read = settings_when_ready(&window);
         assert_eq!(
             read["profile"]["setup"],
             json!({ "steps": {}, "dismissed": false })
@@ -1141,6 +1154,101 @@ EOF
         let (_, stopped) = wait_for(from, "stopped");
         assert_eq!(stopped["state"]["warning"], Value::Null, "{stopped}");
         assert_eq!(stopped["name"], "long.nc");
+
+        call(&window, "machine_disconnect", json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// GRBL leaves `$$` and `$n=` unparsed in a hold and refuses them with
+    /// `error:8` once resumed, so the app refuses them up front instead of
+    /// timing out.
+    #[test]
+    fn refuses_settings_at_once_while_a_job_is_paused() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+        use tauri::{Listener, Manager};
+
+        let (app, window) = main_window();
+        let jobs = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = jobs.clone();
+        app.listen(machine::job::JOB_EVENT, move |event| {
+            seen.lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        let wait_for = |from: usize, state: &str| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let jobs = jobs.lock().unwrap();
+                let found = jobs.iter().enumerate().skip(from);
+                if let Some((at, _)) = found
+                    .into_iter()
+                    .find(|(_, j)| j["state"]["state"] == state)
+                {
+                    return at + 1;
+                }
+                assert!(Instant::now() < deadline, "no {state} in {jobs:?}");
+                drop(jobs);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let dir = std::env::temp_dir().join(format!("bf-ipc-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.state::<machine::settings::Profiles>()
+            .use_dir(dir.join("machines"));
+        let file = dir.join("gate.nc");
+        std::fs::write(&file, "G1 X20 F600\nG1 X0\n").unwrap();
+
+        let (port, sim) = serve_shared_simulator(bf_sim::Profile::grbl_defaults());
+        call(
+            &window,
+            "machine_connect",
+            json!({ "port": tcp_port(port) }),
+        )
+        .unwrap();
+        settings_when_ready(&window);
+
+        app.state::<machine::job::JobPicker>().pick(file);
+        call(&window, "machine_run_file", json!({})).unwrap();
+        let from = wait_for(0, "running");
+        call(&window, "machine_job_pause", json!({})).unwrap();
+        let from = wait_for(from, "paused");
+        sim.lock().unwrap().take_events();
+
+        let refused = |cmd: &str, body: Value| {
+            let started = Instant::now();
+            let error = call(&window, cmd, body).unwrap_err();
+            assert_eq!(error, machine::settings::NOT_IDLE, "{cmd}");
+            assert!(started.elapsed() < Duration::from_millis(500), "{cmd}");
+        };
+        refused("machine_settings", json!({}));
+        refused(
+            "machine_write_setting",
+            json!({ "number": 32, "value": "1" }),
+        );
+        // Give anything that was sent time to arrive.
+        std::thread::sleep(Duration::from_millis(300));
+        let received: Vec<u8> = sim
+            .lock()
+            .unwrap()
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                bf_sim::Event::Received { bytes, .. } => Some(bytes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(
+            !received.contains(&b'$'),
+            "{}",
+            String::from_utf8_lossy(&received)
+        );
+
+        call(&window, "machine_job_resume", json!({})).unwrap();
+        wait_for(from, "finished");
+        let read = settings_when_ready(&window);
+        assert!(!read["settings"].as_array().unwrap().is_empty());
 
         call(&window, "machine_disconnect", json!({})).unwrap();
         let _ = std::fs::remove_dir_all(&dir);

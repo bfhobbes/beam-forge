@@ -25,6 +25,7 @@
   import type { ToolId } from "#lib/shell/tools.js";
   import ConnectionPanel from "#lib/machine/ConnectionPanel.svelte";
   import { machine as connection } from "#lib/machine/connection.svelte.js";
+  import { machineControl } from "#lib/machine/control.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import MachineConsole from "#lib/machine/MachineConsole.svelte";
   import { startConsole } from "#lib/machine/console-actions.js";
@@ -52,7 +53,7 @@
   onMount(() => {
     const started = connection.start();
     // The machine profile too: it sets the bed size the editor uses.
-    const profile = machineSettings.start();
+    const profile = machineSettings.start(() => machineControl.canConfigure);
     return () => {
       void started.then((stop) => stop());
       void profile.then((stop) => stop());
@@ -131,6 +132,14 @@
     const port = state.status === "connected" ? state.port.key : null;
     const profile = machineSettings.profile;
     untrack(() => machineSetup.follow(port, profile));
+  });
+
+  // Connecting reads the settings, once the machine is idle: GRBL leaves `$$`
+  // unparsed in a hold.
+  $effect(() => {
+    if (machineSettings.pending && machineControl.canConfigure) {
+      untrack(() => void machineSettings.readPending());
+    }
   });
 
   // A running design follows the head's reported position...

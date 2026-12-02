@@ -8,6 +8,10 @@ import { settingsAdapter, type SettingsAdapter } from "./settings-adapter.js";
 
 const STORAGE_KEY = "beam-forge.machine-profile";
 
+/** Why the settings can't be read or changed right now. */
+export const NOT_CONFIGURABLE =
+  "Pause or finish the job, and wait for the machine to be idle, before reading or changing settings.";
+
 /** GRBL's factory max travel, used until a profile exists. */
 export const DEFAULT_BED: BedSize = { width: 200, height: 200 };
 
@@ -29,6 +33,8 @@ export class MachineSettingsStore {
   profile = $state.raw<MachineProfile | null>(null);
   profiles = $state.raw<MachineProfile[]>([]);
   loading = $state(false);
+  /** A machine connected and its settings wait to be read until it is idle. */
+  pending = $state(false);
   /** The setting being written, if any. */
   writing = $state<number | null>(null);
   /** The last failed read, write or save, until the next attempt. */
@@ -39,6 +45,7 @@ export class MachineSettingsStore {
   readonly #storage: Storage | undefined;
   /** The port whose settings were read, so a repeated state doesn't re-read. */
   #readFor: string | null = null;
+  #canConfigure: () => boolean = () => true;
 
   constructor(
     adapter: SettingsAdapter,
@@ -61,16 +68,40 @@ export class MachineSettingsStore {
     return this.profile?.bed ?? DEFAULT_BED;
   }
 
-  /** Loads saved profiles and reads settings whenever a machine connects. */
-  async start(): Promise<() => void> {
+  /**
+   * Whether the controller takes settings reads and writes now: GRBL parses
+   * them only at Idle or Alarm, with no job running.
+   */
+  get configurable(): boolean {
+    return this.#canConfigure();
+  }
+
+  /**
+   * Loads saved profiles and marks the settings {@link pending} whenever a
+   * machine connects. `canConfigure` says when the controller takes settings
+   * reads and writes; call {@link readPending} whenever it may have changed.
+   */
+  async start(canConfigure: () => boolean = () => true): Promise<() => void> {
+    this.#canConfigure = canConfigure;
     const stop = await this.#machine.onState((state) => void this.#follow(state));
     await this.#loadProfiles();
     await this.#follow(await this.#machine.state());
     return stop;
   }
 
+  /** Reads the settings a connect left pending, once the machine is idle. */
+  async readPending(): Promise<void> {
+    if (!this.pending || !this.configurable) return;
+    this.pending = false;
+    await this.read();
+  }
+
   /** Reads `$$` again. */
   async read(): Promise<void> {
+    if (!this.configurable) {
+      this.error = NOT_CONFIGURABLE;
+      return;
+    }
     this.loading = true;
     this.error = "";
     try {
@@ -84,6 +115,10 @@ export class MachineSettingsStore {
 
   /** Writes one setting. Returns whether the controller accepted it. */
   async write(number: number, value: string): Promise<boolean> {
+    if (!this.configurable) {
+      this.error = NOT_CONFIGURABLE;
+      return false;
+    }
     this.writing = number;
     this.error = "";
     try {
@@ -118,12 +153,14 @@ export class MachineSettingsStore {
   async #follow(state: ConnectionState): Promise<void> {
     if (state.status !== "connected") {
       this.#readFor = null;
+      this.pending = false;
       this.settings = [];
       return;
     }
     if (this.#readFor === state.port.key) return;
     this.#readFor = state.port.key;
-    await this.read();
+    this.pending = true;
+    await this.readPending();
   }
 
   async #loadProfiles(): Promise<void> {

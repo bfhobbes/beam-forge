@@ -9,6 +9,9 @@
   /** The setting whose write is waiting for confirmation. */
   let confirming = $state<number | null>(null);
 
+  // GRBL takes setting writes only at Idle or Alarm; the dialog says why.
+  const locked = $derived(machineSettings.writing !== null || !machineSettings.configurable);
+
   const edited = (setting: MachineSetting) =>
     drafts[setting.number] !== undefined && drafts[setting.number].trim() !== setting.value;
 
@@ -53,7 +56,7 @@
             class="h-7 font-mono tabular-nums"
             inputmode="decimal"
             value={drafts[setting.number] ?? setting.value}
-            disabled={machineSettings.writing !== null}
+            disabled={locked}
             oninput={(event) => (drafts[setting.number] = event.currentTarget.value)}
             onkeydown={(event) => {
               if (event.key === "Enter" && edited(setting)) confirming = setting.number;
@@ -64,7 +67,12 @@
         <td class="py-1.5 pl-2 text-xs text-muted-foreground">{setting.unit ?? ""}</td>
         <td class="py-1 text-right">
           {#if edited(setting) && confirming !== setting.number}
-            <Button size="sm" variant="outline" onclick={() => (confirming = setting.number)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              onclick={() => (confirming = setting.number)}
+            >
               Apply
             </Button>
           {/if}
@@ -80,11 +88,7 @@
                 <code>{drafts[setting.number].trim()}</code>? The controller keeps it after a
                 restart.
               </span>
-              <Button
-                size="sm"
-                disabled={machineSettings.writing !== null}
-                onclick={() => write(setting)}
-              >
+              <Button size="sm" disabled={locked} onclick={() => write(setting)}>
                 {machineSettings.writing === setting.number ? "Writing…" : "Write"}
               </Button>
               <Button size="sm" variant="outline" onclick={() => discard(setting.number)}>
