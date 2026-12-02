@@ -5,6 +5,11 @@
 //!
 //! A machine with no library file yet gets the [starter presets](starters):
 //! starting points for 20 W diode lasers, to check with a test cut.
+//!
+//! Importing also reads LightBurn material libraries (`.clb`); see
+//! [`lightburn`].
+
+pub mod lightburn;
 
 use std::fmt;
 use std::fs;
@@ -164,6 +169,9 @@ pub struct PresetImport {
     pub added: u32,
     /// Presets the file replaced, matched by id.
     pub replaced: u32,
+    /// Entries the file had that couldn't become presets, each with the
+    /// reason (a LightBurn image setting, say).
+    pub skipped: Vec<String>,
 }
 
 impl Default for PresetLibrary {
@@ -339,6 +347,7 @@ impl PresetLibrary {
             library: self.clone(),
             added,
             replaced,
+            skipped: Vec::new(),
         }
     }
 
@@ -437,12 +446,19 @@ impl PresetStore {
     }
 
     /// Merges the library file at `path` into the profile's and saves it.
+    /// The file is a Beam Forge library or a LightBurn one (`.clb`).
     pub fn import(&self, profile: Option<&str>, path: &Path) -> Result<PresetImport, PresetError> {
-        let json = fs::read_to_string(path)
+        let text = fs::read_to_string(path)
             .map_err(|error| PresetError(format!("Couldn't read {}: {error}", path.display())))?;
-        let incoming = PresetLibrary::from_json(&json)?;
+        let (incoming, skipped) = if lightburn::looks_like(&text) {
+            let converted = lightburn::from_clb(&text)?;
+            (converted.library, converted.skipped)
+        } else {
+            (PresetLibrary::from_json(&text)?, Vec::new())
+        };
         let mut library = self.load(profile)?;
-        let import = library.merge(incoming);
+        let mut import = library.merge(incoming);
+        import.skipped = skipped;
         self.store(profile, &import.library)?;
         Ok(import)
     }
@@ -450,7 +466,7 @@ impl PresetStore {
 
 /// Writes through a temporary file and a rename, so a crash mid-write never
 /// leaves half a library in place of a good one.
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -663,6 +679,36 @@ mod tests {
         let error = PresetLibrary::from_json(&serde_json::to_string(&twice).unwrap()).unwrap_err();
         assert!(error.to_string().contains("used twice"), "{error}");
         assert_eq!(store.load(None).unwrap(), PresetLibrary::starters());
+    }
+
+    #[test]
+    fn importing_a_lightburn_library_merges_its_presets() {
+        let dir = temp_dir("presets-lightburn");
+        let store = PresetStore::new(dir.join("presets"));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Phecda.clb");
+        fs::write(
+            &file,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnLibrary DisplayName="Phecda">
+    <Material name="Peach Board">
+        <Entry Thickness="3.0000" Desc="Cutting">
+            <CutSetting type="Cut"><maxPower Value="55"/><speed Value="5"/></CutSetting>
+        </Entry>
+        <Entry Thickness="-1.0000" Desc="Photo">
+            <CutSetting type="Image"><maxPower Value="30"/><speed Value="100"/></CutSetting>
+        </Entry>
+    </Material>
+</LightBurnLibrary>"#,
+        )
+        .unwrap();
+        let import = store.import(Some("serial-com3"), &file).unwrap();
+        assert_eq!((import.added, import.replaced), (1, 0));
+        assert_eq!(import.skipped.len(), 1, "{:?}", import.skipped);
+        let peach = import.library.presets.last().unwrap();
+        assert_eq!(peach.id, "lightburn-peach-board-3-cutting");
+        assert_eq!(peach.settings.speed, 300.0);
+        assert_eq!(store.load(Some("serial-com3")).unwrap(), import.library);
     }
 
     #[test]

@@ -7,7 +7,7 @@ describe("machine status formatting", () => {
     expect(stateLabel({ name: "run" })).toBe("Running");
     expect(stateLabel({ name: "hold", code: 0 })).toBe("Hold · ready");
     expect(stateLabel({ name: "hold", code: 1 })).toBe("Hold · stopping");
-    expect(stateLabel({ name: "door", code: 2 })).toBe("Door · parking");
+    expect(stateLabel({ name: "door", code: 2 })).toBe("Door · stopping");
     expect(stateLabel({ name: "door", code: 9 })).toBe("Door:9");
     expect(stateLabel({ name: "home" })).toBe("Homing");
     expect(stateLabel({ name: "check" })).toBe("Check mode");

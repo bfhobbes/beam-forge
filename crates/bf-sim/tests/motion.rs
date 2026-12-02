@@ -1232,6 +1232,96 @@ fn the_door_stops_a_running_m3_burn_once_the_head_stops() {
     assert!(!trace.iter().any(TraceSegment::is_stationary), "{trace:?}");
 }
 
+/// Starts `G1 X50 F600` (10 mm/s, so a 0.1 s stop at 100 mm/s^2) and opens
+/// the door 1 s in.
+fn open_the_door_mid_move(sim: &mut Simulator) {
+    sim.feed(b"G1 X50 F600\n");
+    sim.advance(Duration::from_secs(1));
+    assert_eq!(sim.state(), MachineState::Run);
+    sim.take_output();
+    sim.set_door_open(true);
+    assert_eq!(send(sim, b""), "[MSG:Check Door]\r\n");
+}
+
+#[test]
+fn the_door_reports_door_2_until_the_head_stops_then_door_1() {
+    let mut sim = laser();
+    open_the_door_mid_move(&mut sim);
+    // GRBL reports Door:2 until SUSPEND_RETRACT_COMPLETE, which without
+    // parking is set as soon as the hold completes.
+    assert!(send(&mut sim, b"?").starts_with("<Door:2|"));
+    sim.advance(Duration::from_millis(50));
+    assert_eq!(sim.state(), MachineState::Door(2));
+    assert!(sim.machine_position()[0] > -50.0);
+    // `~` does nothing while stopping, nor once stopped with the door open.
+    send(&mut sim, b"~");
+    assert_eq!(sim.state(), MachineState::Door(2));
+    sim.advance(Duration::from_millis(100));
+    assert_eq!(sim.state(), MachineState::Door(1));
+    assert!(send(&mut sim, b"?").starts_with("<Door:1|"));
+    assert!(fs(&send(&mut sim, b"?")).0 == 0.0);
+}
+
+#[test]
+fn closing_the_door_while_it_stops_ends_in_door_0() {
+    let mut sim = laser();
+    open_the_door_mid_move(&mut sim);
+    sim.set_door_open(false);
+    assert_eq!(sim.state(), MachineState::Door(2));
+    // `~` during Door:2 is ignored, not remembered for later.
+    send(&mut sim, b"~");
+    assert_eq!(sim.state(), MachineState::Door(2));
+    sim.advance(Duration::from_millis(200));
+    assert_eq!(sim.state(), MachineState::Door(0));
+    assert_eq!(String::from_utf8(sim.take_output()).unwrap(), "");
+
+    send(&mut sim, b"~");
+    assert_eq!(sim.state(), MachineState::Run);
+    finish(&mut sim);
+    assert_position(sim.machine_position(), [50.0, 0.0, 0.0]);
+}
+
+#[test]
+fn opening_the_door_mid_jog_keeps_jog_until_the_jog_stops() {
+    let mut sim = laser();
+    assert_eq!(send(&mut sim, b"$J=G91 X50 F600\n"), "ok\r\n");
+    sim.advance(Duration::from_secs(1));
+    sim.set_door_open(true);
+    // GRBL sends the message at once but blocks the door methods until
+    // the jog cancel completes (protocol.c, SUSPEND_JOG_CANCEL).
+    assert_eq!(send(&mut sim, b""), "[MSG:Check Door]\r\n");
+    assert_eq!(sim.state(), MachineState::Jog);
+    assert!(send(&mut sim, b"?").starts_with("<Jog|"));
+    sim.advance(Duration::from_millis(50));
+    assert_eq!(sim.state(), MachineState::Jog);
+    sim.advance(Duration::from_millis(100));
+    assert_eq!(sim.state(), MachineState::Door(1));
+    assert!(send(&mut sim, b"?").starts_with("<Door:1|"));
+    let stopped = sim.machine_position();
+    assert!(stopped[0] < 50.0);
+
+    // The rest of the jog is discarded: resuming goes idle where it stopped.
+    sim.set_door_open(false);
+    assert_eq!(sim.state(), MachineState::Door(0));
+    send(&mut sim, b"~");
+    assert_eq!(sim.state(), MachineState::Idle);
+    sim.advance(Duration::from_secs(1));
+    assert_position(sim.machine_position(), stopped);
+    assert_eq!(send(&mut sim, b"$G\n").lines().last(), Some("ok"));
+}
+
+#[test]
+fn the_door_during_a_jog_leaves_door_0_if_closed_before_the_stop() {
+    let mut sim = laser();
+    send(&mut sim, b"$J=G91 X50 F600\n");
+    sim.advance(Duration::from_secs(1));
+    sim.set_door_open(true);
+    sim.set_door_open(false);
+    assert_eq!(sim.state(), MachineState::Jog);
+    sim.advance(Duration::from_millis(200));
+    assert_eq!(sim.state(), MachineState::Door(0));
+}
+
 // ---- soft limits ----
 
 fn soft_limited() -> Simulator {
@@ -1370,4 +1460,66 @@ fn motion_is_deterministic() {
         (sim.take_output(), sim.take_trace())
     };
     assert_eq!(run_once(), run_once());
+}
+
+// ---- feed hold suspends the main loop ----
+
+#[test]
+fn a_feed_hold_pauses_a_dwell_and_the_lines_behind_it() {
+    let mut sim = laser();
+    sim.feed(b"G4 P2\nM8\n");
+    sim.advance(Duration::from_millis(500));
+    assert_eq!(sim.state(), MachineState::Idle, "GRBL dwells in Idle");
+
+    // A hold at Idle completes at once, and GRBL's suspend loop freezes
+    // the dwell's countdown (`delay_sec` runs realtime commands inside it).
+    send(&mut sim, b"!");
+    assert_eq!(sim.state(), MachineState::Hold(0));
+    sim.advance(Duration::from_secs(5));
+    assert_eq!(sim.state(), MachineState::Hold(0));
+    assert_eq!(String::from_utf8(sim.take_output()).unwrap(), "");
+    assert!(!sim.air_assist(), "M8 waits behind the held dwell");
+
+    // After `~` the dwell finishes the 1.5 s it had left, then M8 acts.
+    let resumed = sim.now();
+    assert_eq!(send(&mut sim, b"~"), "");
+    assert_eq!(sim.state(), MachineState::Idle);
+    sim.advance(Duration::from_millis(1499));
+    assert_eq!(String::from_utf8(sim.take_output()).unwrap(), "");
+    assert!(!sim.air_assist());
+    sim.advance(Duration::from_millis(1));
+    assert_eq!(
+        String::from_utf8(sim.take_output()).unwrap(),
+        "ok\r\nok\r\n"
+    );
+    assert!(sim.air_assist());
+    assert_eq!(sim.now() - resumed, Duration::from_millis(1500));
+}
+
+#[test]
+fn lines_are_parsed_while_a_hold_decelerates_but_not_once_it_completes() {
+    let mut sim = laser();
+    send(&mut sim, b"G1 X50 F1200\n");
+    sim.advance(Duration::from_millis(500));
+    send(&mut sim, b"!");
+    assert_eq!(sim.state(), MachineState::Hold(1));
+
+    // GRBL's main loop keeps planning lines until the stop finishes.
+    assert_eq!(send(&mut sim, b"G1 X60\n"), "ok\r\n");
+    assert_eq!(sim.planner_queued(), 2);
+    sim.advance(Duration::from_millis(300));
+    assert_eq!(sim.state(), MachineState::Hold(0));
+
+    // Then it blocks in the suspend loop until resumed.
+    assert_eq!(send(&mut sim, b"G1 X70\n"), "");
+    sim.advance(Duration::from_secs(2));
+    assert_eq!(String::from_utf8(sim.take_output()).unwrap(), "");
+    assert_eq!(sim.rx_buffered(), 7);
+    assert_eq!(sim.planner_queued(), 2);
+    assert_position(sim.machine_position(), [10.0, 0.0, 0.0]);
+
+    assert_eq!(send(&mut sim, b"~"), "ok\r\n");
+    assert_eq!(sim.state(), MachineState::Run);
+    finish(&mut sim);
+    assert_position(sim.machine_position(), [70.0, 0.0, 0.0]);
 }

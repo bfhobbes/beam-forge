@@ -22,6 +22,36 @@ pub fn pick_file<R: Runtime>(
     dialog.blocking_pick_file()?.into_path().ok()
 }
 
+/// Asks the user for one or more files to open. None when they cancel.
+/// Blocks, like [`pick_file`].
+pub fn pick_files<R: Runtime>(
+    app: &AppHandle<R>,
+    title: &str,
+    filters: &[Filter],
+) -> Option<Vec<PathBuf>> {
+    let mut dialog = app.dialog().file().set_title(title);
+    for (name, extensions) in filters {
+        dialog = dialog.add_filter(*name, extensions);
+    }
+    let picked = dialog.blocking_pick_files()?;
+    Some(
+        picked
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .collect(),
+    )
+}
+
+/// Asks the user for a folder. None when they cancel. Blocks, like [`pick_file`].
+pub fn pick_folder<R: Runtime>(app: &AppHandle<R>, title: &str) -> Option<PathBuf> {
+    app.dialog()
+        .file()
+        .set_title(title)
+        .blocking_pick_folder()?
+        .into_path()
+        .ok()
+}
+
 /// Asks the user where to save one file, starting from `suggested` (a full
 /// path or just a file name). None when they cancel. The first filter's first
 /// extension is added when the user leaves it off. Blocks, like [`pick_file`].

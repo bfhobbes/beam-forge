@@ -31,7 +31,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: npm ci
+      - name: npm ci (verbose)
+        id: npm-ci
+        # A Windows npm ci once exited 1 in 3 s with no output (#18). The version line
+        # tells a broken npm shim apart from a failing install; verbose output and the
+        # uploaded debug log let the next occurrence be diagnosed. No retry on purpose.
+        env:
+          NPM_CONFIG_LOGLEVEL: verbose
+        run: |
+          npm --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci
+      - name: Find npm's debug log directory
+        id: npm-logs
+        if: failure() && steps.npm-ci.outcome == 'failure'
+        run: |
+          $cache = npm config get cache
+          if ($LASTEXITCODE -or -not $cache) { $cache = Join-Path $env:LOCALAPPDATA 'npm-cache' }
+          "dir=$(Join-Path $cache '_logs')" >> $env:GITHUB_OUTPUT
+      - name: Upload npm's debug log
+        if: failure() && steps.npm-ci.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-ci-logs
+          path: ${{ steps.npm-logs.outputs.dir }}
       - run: npm run test:rust
       - name: Check generated bindings are committed
         shell: bash
@@ -126,6 +149,19 @@ jobs:
             fi
           done
       - run: npm run verify
+      # Loads the build from verify in headless Chrome: fails if the editor doesn't
+      # mount or logs errors. The self-test proves each failure is still caught.
+      - name: Web smoke test
+        run: |
+          npm run smoke:web
+          npm run test:smoke:web
+      - name: Upload the web smoke test's screenshot and console
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-web-failure
+          path: target/smoke-web/
+          if-no-files-found: ignore
       - run: npm run sim:verify
       - run: npm run desktop:build
         if: github.event_name != 'pull_request'

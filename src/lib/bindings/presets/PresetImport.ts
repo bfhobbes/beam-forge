@@ -16,4 +16,9 @@ added: number,
 /**
  * Presets the file replaced, matched by id.
  */
-replaced: number, };
+replaced: number, 
+/**
+ * Entries the file had that couldn't become presets, each with the
+ * reason (a LightBurn image setting, say).
+ */
+skipped: Array<string>, };
