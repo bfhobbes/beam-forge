@@ -539,13 +539,17 @@ fn read_item(path: &Path, notes: &mut Vec<String>) -> Result<ArtItem, String> {
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
     let drawing = if is_dxf {
-        match dxf::import_dxf(&data, None) {
+        match dxf::import_dxf(&data, None, crate::text::system_fonts()) {
             Err(ImportError::NeedsUnits { .. }) => {
                 notes.push(format!(
                     "{}: no units given, read in millimetres.",
                     file_name(path)
                 ));
-                dxf::import_dxf(&data, Some(LengthUnit::Millimeters))
+                dxf::import_dxf(
+                    &data,
+                    Some(LengthUnit::Millimeters),
+                    crate::text::system_fonts(),
+                )
             }
             result => result,
         }

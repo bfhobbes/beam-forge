@@ -83,6 +83,7 @@ export function planPlacement(
         dpiReason: null,
         units: null,
         skipped: 0,
+        substitutedFonts: [],
       },
       item.name,
       doc,
