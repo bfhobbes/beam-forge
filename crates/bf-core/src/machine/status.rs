@@ -26,7 +26,8 @@ pub enum MachineState {
     Jog,
     Alarm,
     /// `code` 0: door closed, ready to resume. 1: stopped, door ajar.
-    /// 2: door opened, parking. 3: door closed, restoring from park.
+    /// 2: door opened while moving, still stopping. 3: door closed,
+    /// restoring the laser and air assist.
     Door {
         code: u8,
     },
