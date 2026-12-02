@@ -62,9 +62,10 @@ pub enum MachineState {
     Hold(u8),
     Jog,
     Alarm,
-    /// `Door:0` closed and ready to resume, `Door:1` ajar, `Door:3`
-    /// restoring the laser and air assist after a resume. GRBL's `Door:2`
-    /// (parking, or still stopping) is not modelled: lasers don't park.
+    /// `Door:0` closed and ready to resume, `Door:1` ajar, `Door:2`
+    /// opened while moving and still stopping (GRBL's parking state; lasers
+    /// don't park, so it ends when the head stops), `Door:3` restoring the
+    /// laser and air assist after a resume.
     Door(u8),
     Check,
     Home,
@@ -240,10 +241,9 @@ enum Op {
     /// Store coordinate data (`G10`, `G28.1`, `G30.1`) by GRBL's index; GRBL
     /// syncs before EEPROM writes.
     Coordinates(usize, [f64; 3]),
-    /// `M0`: a feed hold once motion has finished.
+    /// `M0`: a feed hold once motion has finished. The completed hold
+    /// suspends the queue behind it until cycle start.
     Pause,
-    /// Wait for cycle start to end the `M0` hold.
-    AwaitResume,
     /// Queue a straight move (GRBL's `mc_line`).
     Line([f64; 3], LineData),
     ProgramEnd,
@@ -292,8 +292,9 @@ pub struct Simulator {
     motion: Motion,
     ops: VecDeque<Op>,
     dwell_until: Option<Duration>,
-    /// A dwell's time left while the door suspends it: GRBL's dwell loop
-    /// blocks in the suspend loop, so the dwell resumes where it stopped.
+    /// A dwell's time left while a completed feed hold or the door suspends
+    /// it: GRBL's dwell loop (`delay_sec`) blocks in the suspend loop, so
+    /// the dwell resumes where it stopped.
     dwell_paused: Option<Duration>,
     door_restore: Option<DoorRestore>,
     stop_reason: Option<StopReason>,
@@ -318,6 +319,10 @@ pub struct Simulator {
     spindle_stop_requested: bool,
     burn: Option<Burn>,
     door_open: bool,
+    /// The door opened during a jog: GRBL keeps `Jog` until the jog cancel
+    /// stops, then enters the door state (`SUSPEND_SAFETY_DOOR_AJAR` with
+    /// `SUSPEND_JOG_CANCEL`).
+    door_after_jog: bool,
     wco_counter: u32,
     ovr_counter: u32,
     /// Line ends accepted into the RX buffer, and read from it, since
@@ -361,6 +366,7 @@ impl Simulator {
             spindle_stop_requested: false,
             burn: None,
             door_open: false,
+            door_after_jog: false,
             wco_counter: 0,
             ovr_counter: 0,
             lines_accepted: 0,
@@ -388,6 +394,7 @@ impl Simulator {
         };
         self.set_state(state);
         self.print_banner();
+        self.check_door_at_start();
     }
 
     /// Receives bytes from the host. Realtime commands are taken immediately;
@@ -557,8 +564,10 @@ impl Simulator {
         self.motion.len()
     }
 
-    /// Opens or closes the safety door switch. Opening it enters `Door:1`;
-    /// closing it moves to `Door:0`, where `~` resumes.
+    /// Opens or closes the safety door switch. Opening it enters `Door:1`,
+    /// by way of `Door:2` while the head stops; closing it moves to
+    /// `Door:0`, where `~` resumes. GRBL only notices the door has closed
+    /// once the stop is complete.
     pub fn set_door_open(&mut self, open: bool) {
         self.door_open = open;
         if open && self.door_acts() {
@@ -614,7 +623,7 @@ impl Simulator {
             && !self.critical
             && self.stop_reason != Some(StopReason::SoftLimit)
             && self.state != MachineState::Sleep
-            && !self.suspended_by_door()
+            && !self.suspended()
             && !self.stalled()
     }
 
@@ -688,7 +697,7 @@ impl Simulator {
     /// Runs queued line effects until one has to wait.
     fn run_ops(&mut self) {
         while let Some(op) = self.ops.front().cloned() {
-            if self.dwell_until.is_some() || self.suspended_by_door() {
+            if self.dwell_until.is_some() || self.suspended() {
                 return;
             }
             match op {
@@ -714,11 +723,6 @@ impl Simulator {
                     }
                 }
                 Op::Pause => self.feed_hold(),
-                Op::AwaitResume => {
-                    if matches!(self.state, MachineState::Hold(_)) {
-                        return;
-                    }
-                }
                 Op::Line(target, data) => {
                     if self.profile.settings.soft_limits() && !self.within_travel(target) {
                         self.soft_limit_violation();
@@ -867,7 +871,9 @@ impl Simulator {
             Some(StopReason::JogCancel) => {
                 self.motion.clear(self.now);
                 self.gc_position = self.machine_position();
-                if self.state == MachineState::Jog {
+                if std::mem::take(&mut self.door_after_jog) {
+                    self.set_state(MachineState::Door(2));
+                } else if self.state == MachineState::Jog {
                     self.set_state(MachineState::Idle);
                 }
             }
@@ -882,7 +888,10 @@ impl Simulator {
     /// The machine has stopped in a feed hold. With `DISABLE_LASER_DURING_HOLD`
     /// (on in stock GRBL) a laser-mode hold asks for the spindle stop
     /// override, as `0x9E` does, so the laser stays off until resumed.
+    /// GRBL's main loop now blocks in its suspend loop (see
+    /// [`Self::suspended`]), freezing any dwell.
     fn hold_complete(&mut self) {
+        self.pause_dwell();
         self.set_state(MachineState::Hold(0));
         if self.profile.settings.laser_mode() {
             self.spindle_stop_requested = true;
@@ -935,27 +944,33 @@ impl Simulator {
         )
     }
 
-    /// The safety door holds running motion and cancels jogs. Once the
-    /// machine has stopped, the laser and air assist go off. Opening it
-    /// again while a resume restores them starts over.
+    /// The safety door holds running motion and cancels jogs. Moving, it
+    /// reports `Door:2` until the head stops (GRBL's `Door:2` lasts until
+    /// `SUSPEND_RETRACT_COMPLETE`, which without parking is set as soon as
+    /// the hold completes); then the laser and air assist go off and it
+    /// reports `Door:1`, or `Door:0` if the door has closed meanwhile.
+    /// During a jog GRBL only sends the message and cancels the jog; the
+    /// door state follows once the jog has stopped. Opening it again while
+    /// a resume restores the outputs starts over.
     fn enter_door(&mut self) {
         self.send_line("[MSG:Check Door]");
+        if self.state == MachineState::Jog {
+            self.door_after_jog = true;
+            self.jog_cancel();
+            return;
+        }
         // GRBL's door routine clears any spindle stop override.
         self.spindle_stopped = false;
         self.spindle_stop_requested = false;
         self.door_restore = None;
         // A dwell blocks in GRBL's suspend loop until the resume.
-        if let Some(at) = self.dwell_until.take() {
-            self.dwell_paused = Some(at.saturating_sub(self.now));
-        }
+        self.pause_dwell();
         let was = self.state;
-        self.set_state(MachineState::Door(u8::from(self.door_open)));
-        if self.stop_reason.is_none() {
-            match was {
-                MachineState::Run => self.begin_stop(StopReason::Door),
-                MachineState::Jog => self.begin_stop(StopReason::JogCancel),
-                _ => {}
-            }
+        if was == MachineState::Run || self.stop_reason.is_some() {
+            self.set_state(MachineState::Door(2));
+        }
+        if was == MachineState::Run && self.stop_reason.is_none() {
+            self.begin_stop(StopReason::Door);
         }
         if self.stop_reason.is_none() {
             self.door_stopped();
@@ -964,20 +979,42 @@ impl Simulator {
 
     /// The door's hold is complete: GRBL's suspend loop de-energizes the
     /// spindle and coolant (`spindle_set_state(SPINDLE_DISABLE)`,
-    /// `coolant_set_state(COOLANT_DISABLE)`). The program keeps its
-    /// `M3`/`M4` and `M7`/`M8`, which the resume restores.
+    /// `coolant_set_state(COOLANT_DISABLE)`) and marks the retract
+    /// complete, ending `Door:2`. The program keeps its `M3`/`M4` and
+    /// `M7`/`M8`, which the resume restores.
     fn door_stopped(&mut self) {
         // The direction output stays as it was; only the PWM stops.
         self.laser = Pwm::OFF;
         self.flood = false;
         self.mist = false;
         self.ovr_counter = 0;
+        self.set_state(MachineState::Door(u8::from(self.door_open)));
     }
 
-    /// Lines, their effects and dwells wait while the door holds the
-    /// machine, as GRBL's main loop blocks in its suspend loop.
-    fn suspended_by_door(&self) -> bool {
-        matches!(self.state, MachineState::Door(_))
+    /// At power-up and after a reset, GRBL's main loop enters the door
+    /// state if the door is open and the machine is not locked in an alarm
+    /// (`protocol_main_loop`), suspending until the door closes and `~`.
+    fn check_door_at_start(&mut self) {
+        if self.state == MachineState::Idle && self.door_open {
+            self.enter_door();
+        }
+    }
+
+    /// Lines, their effects and dwells wait while a completed feed hold or
+    /// the door holds the machine, as GRBL's main loop blocks in
+    /// `protocol_exec_rt_suspend` until resumed. A hold still decelerating
+    /// (`Hold:1`) does not suspend: GRBL keeps parsing and planning lines
+    /// until `SUSPEND_HOLD_COMPLETE`. The door suspends at once, even
+    /// while a jog it interrupted is still stopping.
+    fn suspended(&self) -> bool {
+        matches!(self.state, MachineState::Door(_) | MachineState::Hold(0)) || self.door_after_jog
+    }
+
+    /// Freezes a running dwell's countdown until [`Self::resume_cycle`].
+    fn pause_dwell(&mut self) {
+        if let Some(at) = self.dwell_until.take() {
+            self.dwell_paused = Some(at.saturating_sub(self.now));
+        }
     }
 
     /// `~` with the door closed: GRBL restarts what the door stopped
@@ -1032,7 +1069,7 @@ impl Simulator {
     }
 
     /// Leaves a completed hold or door: back to running the queue, or idle,
-    /// and a dwell the door suspended carries on.
+    /// and a dwell the hold or door suspended carries on.
     fn resume_cycle(&mut self) {
         if let Some(left) = self.dwell_paused.take() {
             self.dwell_until = Some(self.now + left);
@@ -1368,6 +1405,7 @@ impl Simulator {
         };
         self.set_state(state);
         self.print_banner();
+        self.check_door_at_start();
     }
 
     fn adjust_override(&mut self, byte: u8) {
@@ -1630,6 +1668,7 @@ impl Simulator {
         self.dwell_until = None;
         self.dwell_paused = None;
         self.door_restore = None;
+        self.door_after_jog = false;
         self.stop_reason = None;
         self.critical = false;
         self.spindle_dir = Spindle::Off;

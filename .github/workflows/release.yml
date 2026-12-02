@@ -61,6 +61,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
+        if: runner.os != 'Windows'
+      - name: npm ci (verbose)
+        id: npm-ci
+        if: runner.os == 'Windows'
+        # A Windows npm ci once exited 1 in 3 s with no output (#18). The version line
+        # tells a broken npm shim apart from a failing install; verbose output and the
+        # uploaded debug log let the next occurrence be diagnosed. No retry on purpose.
+        env:
+          NPM_CONFIG_LOGLEVEL: verbose
+        run: |
+          npm --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci
+      - name: Find npm's debug log directory
+        id: npm-logs
+        if: failure() && steps.npm-ci.outcome == 'failure'
+        run: |
+          $cache = npm config get cache
+          if ($LASTEXITCODE -or -not $cache) { $cache = Join-Path $env:LOCALAPPDATA 'npm-cache' }
+          "dir=$(Join-Path $cache '_logs')" >> $env:GITHUB_OUTPUT
+      - name: Upload npm's debug log
+        if: failure() && steps.npm-ci.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-ci-logs
+          path: ${{ steps.npm-logs.outputs.dir }}
       - name: Check the tag matches the app version
         if: env.DRY_RUN != 'true'
         shell: bash
