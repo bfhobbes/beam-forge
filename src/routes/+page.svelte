@@ -8,6 +8,7 @@
   import { artDialog } from "#lib/art/dialog.svelte.js";
   import { artLibrary } from "#lib/art/library.svelte.js";
   import JobSetupDialog from "#lib/gcode/JobSetupDialog.svelte";
+  import RunFileChecklist from "#lib/machine/RunFileChecklist.svelte";
   import TestGridDialog from "#lib/test-grid/TestGridDialog.svelte";
   import ProjectFiles from "#lib/project/ProjectFiles.svelte";
   import { project } from "#lib/project/project.svelte.js";
@@ -197,5 +198,6 @@
   <ArtLibraryDialog />
   <ProjectFiles />
   <JobSetupDialog />
+  <RunFileChecklist />
   <TestGridDialog />
 </Tooltip.Provider>

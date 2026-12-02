@@ -138,6 +138,23 @@ pub fn preflight(
     }
 }
 
+/// [`preflight`] for a GCode file, which has no layers: the constant-power
+/// check passes as "No constant-power (M3) cutting".
+pub fn preflight_file(
+    profile: Option<&MachineProfile>,
+    status: Option<&MachineStatus>,
+    homed: bool,
+    summary: &JobSummary,
+) -> Preflight {
+    let mut checks = preflight(profile, status, homed, summary);
+    for check in &mut checks.checks {
+        if check.id == PreflightCheckId::ConstantPower && check.level == CheckLevel::Pass {
+            check.title = "No constant-power (M3) cutting".to_string();
+        }
+    }
+    checks
+}
+
 /// Idle (or check mode) and not in alarm. A busy or alarmed controller
 /// would refuse the job's lines or run them on top of something else.
 pub fn check_machine_ready(status: Option<&MachineStatus>) -> PreflightCheck {
@@ -479,6 +496,29 @@ mod tests {
         let checks = preflight(Some(&profile(true, false)), Some(&idle), true, &m3);
         assert!(!checks.passed());
         assert_eq!(checks.refusal(&[PreflightCheckId::ConstantPower]), None);
+    }
+
+    #[test]
+    fn a_file_without_m3_cutting_passes_without_mentioning_layers() {
+        let idle = status(MachineState::Idle, Some(HUNDRED));
+        let ready = Some(&profile(true, false));
+        let file = preflight_file(ready, Some(&idle), true, &summary(true));
+        assert!(file.passed(), "{file:?}");
+        let last = file.checks.last().unwrap();
+        assert_eq!(last.id, PreflightCheckId::ConstantPower);
+        assert_eq!(last.title, "No constant-power (M3) cutting");
+        let design = preflight(ready, Some(&idle), true, &summary(true));
+        assert_eq!(
+            design.checks.last().unwrap().title,
+            "No constant-power (M3) layers"
+        );
+
+        let mut m3 = summary(true);
+        m3.constant_power_line = Some(7);
+        let lit = preflight_file(ready, Some(&idle), true, &m3);
+        let last = lit.checks.last().unwrap();
+        assert_eq!(last.level, CheckLevel::Warn);
+        assert_eq!(last.title, "Constant power (M3) from line 7");
     }
 
     #[test]
