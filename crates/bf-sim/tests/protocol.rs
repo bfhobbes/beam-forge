@@ -237,6 +237,70 @@ fn safety_door_holds_until_closed_and_resumed() {
     );
 }
 
+#[test]
+fn opening_the_door_at_idle_goes_straight_to_door_1() {
+    let mut sim = sim();
+    sim.take_events();
+    sim.set_door_open(true);
+    assert_eq!(send(&mut sim, b""), "[MSG:Check Door]\r\n");
+    assert!(status(&mut sim).starts_with("<Door:1|"));
+    let states: Vec<_> = sim
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::StateChanged { to, .. } => Some(*to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [MachineState::Door(1)], "no Door:2 in between");
+}
+
+/// With the door open, GRBL's main loop enters the door state after the
+/// banner and suspends until the door closes and `~` arrives.
+fn assert_door_holds_after_the_banner(sim: &mut Simulator, output: &str) {
+    assert_eq!(output, format!("{BANNER}[MSG:Check Door]\r\n"));
+    assert_eq!(sim.state(), MachineState::Door(1));
+    assert!(status(sim).starts_with("<Door:1|"));
+    assert_eq!(send(sim, b"G0 X1\n"), "");
+    sim.advance(Duration::from_secs(1));
+    assert_eq!(String::from_utf8(sim.take_output()).unwrap(), "");
+    sim.set_door_open(false);
+    assert_eq!(sim.state(), MachineState::Door(0));
+    assert_eq!(send(sim, b""), "");
+    assert_eq!(send(sim, b"~"), "ok\r\n");
+}
+
+#[test]
+fn power_up_with_the_door_open_enters_the_door_state() {
+    let mut sim = sim();
+    sim.set_door_open(true);
+    sim.take_output();
+    sim.power_up();
+    let output = String::from_utf8(sim.take_output()).unwrap();
+    assert_door_holds_after_the_banner(&mut sim, &output);
+}
+
+#[test]
+fn soft_reset_with_the_door_open_enters_the_door_state() {
+    let mut sim = sim();
+    sim.set_door_open(true);
+    sim.take_output();
+    let output = send(&mut sim, &[0x18]);
+    assert_door_holds_after_the_banner(&mut sim, &output);
+}
+
+#[test]
+fn power_up_with_homing_and_the_door_open_is_an_alarm() {
+    let mut sim = sim_with(&[(22, 1.0)]);
+    sim.set_door_open(true);
+    sim.power_up();
+    assert_eq!(
+        String::from_utf8(sim.take_output()).unwrap(),
+        format!("{BANNER}[MSG:'$H'|'$X' to unlock]\r\n")
+    );
+    assert_eq!(sim.state(), MachineState::Alarm);
+}
+
 // ---- status reports ----
 
 #[test]
