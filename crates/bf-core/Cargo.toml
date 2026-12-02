@@ -9,13 +9,14 @@ publish.workspace = true
 
 [dependencies]
 dxf = "0.6"
+flate2 = "1.1.10"
 fontdb = "0.24"
 rustybuzz = "0.20"
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
+roxmltree = "0.21"
 usvg = "0.49"
 
 [dev-dependencies]
-flate2 = "1.1.10"
 bf-sim.workspace = true

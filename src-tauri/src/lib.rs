@@ -1,5 +1,6 @@
 //! Desktop shell: Tauri commands and plugins. Product logic lives in `bf-core`.
 
+mod art;
 mod files;
 mod gcode;
 mod import;
@@ -47,8 +48,16 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
         .manage(gcode::ExportPicker::default())
         .manage(project::ProjectFiles::default())
         .manage(presets::Presets::default())
+        .manage(art::Art::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            art::art_catalog,
+            art::art_item,
+            art::art_add,
+            art::art_import_lightburn,
+            art::art_save,
+            art::art_delete_item,
+            art::art_delete_library,
             import::import_pick,
             import::import_file,
             import::import_svg_text,
@@ -217,6 +226,20 @@ mod ipc_tests {
         let url = window.url().unwrap();
         get_ipc_response(window, request(cmd, url, body))
             .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    /// Reads the settings once the machine reports itself idle: until then
+    /// `machine_settings` refuses.
+    fn settings_when_ready(window: &tauri::WebviewWindow<MockRuntime>) -> Value {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match call(window, "machine_settings", json!({})) {
+                Ok(read) => return read,
+                Err(error) => assert!(Instant::now() < deadline, "{error}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Held while binding a port, so a port one test freed on purpose
@@ -808,8 +831,7 @@ EOF
         )
         .unwrap();
 
-        let read =
-            call(&window, "machine_settings", json!({})).unwrap_or_else(|error| panic!("{error}"));
+        let read = settings_when_ready(&window);
         let setting = |read: &Value, number: u64| {
             read["settings"]
                 .as_array()
@@ -927,7 +949,7 @@ EOF
         .unwrap();
 
         // Connecting creates the profile, with the checklist offered.
-        let read = call(&window, "machine_settings", json!({})).unwrap();
+        let read = settings_when_ready(&window);
         assert_eq!(
             read["profile"]["setup"],
             json!({ "steps": {}, "dismissed": false })
@@ -1268,6 +1290,108 @@ EOF
         assert_eq!(run(json!([])).unwrap(), "edited.gcode");
         finished("edited.gcode");
         assert!(received().contains("G1 X190"));
+
+        call(&window, "machine_disconnect", json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// GRBL leaves `$$` and `$n=` unparsed in a hold and refuses them with
+    /// `error:8` once resumed, so the app refuses them up front instead of
+    /// timing out.
+    #[test]
+    fn refuses_settings_at_once_while_a_job_is_paused() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+        use tauri::{Listener, Manager};
+
+        let (app, window) = main_window();
+        let jobs = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = jobs.clone();
+        app.listen(machine::job::JOB_EVENT, move |event| {
+            seen.lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        let wait_for = |from: usize, state: &str| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let jobs = jobs.lock().unwrap();
+                let found = jobs.iter().enumerate().skip(from);
+                if let Some((at, _)) = found
+                    .into_iter()
+                    .find(|(_, j)| j["state"]["state"] == state)
+                {
+                    return at + 1;
+                }
+                assert!(Instant::now() < deadline, "no {state} in {jobs:?}");
+                drop(jobs);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let dir = std::env::temp_dir().join(format!("bf-ipc-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.state::<machine::settings::Profiles>()
+            .use_dir(dir.join("machines"));
+        let file = dir.join("gate.nc");
+        std::fs::write(&file, "G1 X20 F600\nG1 X0\n").unwrap();
+
+        let (port, sim) = serve_shared_simulator(bf_sim::Profile::grbl_defaults());
+        call(
+            &window,
+            "machine_connect",
+            json!({ "port": tcp_port(port) }),
+        )
+        .unwrap();
+        settings_when_ready(&window);
+
+        app.state::<machine::job::JobPicker>().pick(file);
+        let profile = laser_profile();
+        call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap();
+        call(
+            &window,
+            "machine_run_file",
+            json!({ "profile": profile, "acknowledged": [] }),
+        )
+        .unwrap();
+        let from = wait_for(0, "running");
+        call(&window, "machine_job_pause", json!({})).unwrap();
+        let from = wait_for(from, "paused");
+        sim.lock().unwrap().take_events();
+
+        let refused = |cmd: &str, body: Value| {
+            let started = Instant::now();
+            let error = call(&window, cmd, body).unwrap_err();
+            assert_eq!(error, machine::settings::NOT_IDLE, "{cmd}");
+            assert!(started.elapsed() < Duration::from_millis(500), "{cmd}");
+        };
+        refused("machine_settings", json!({}));
+        refused(
+            "machine_write_setting",
+            json!({ "number": 32, "value": "1" }),
+        );
+        // Give anything that was sent time to arrive.
+        std::thread::sleep(Duration::from_millis(300));
+        let received: Vec<u8> = sim
+            .lock()
+            .unwrap()
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                bf_sim::Event::Received { bytes, .. } => Some(bytes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(
+            !received.contains(&b'$'),
+            "{}",
+            String::from_utf8_lossy(&received)
+        );
+
+        call(&window, "machine_job_resume", json!({})).unwrap();
+        wait_for(from, "finished");
+        let read = settings_when_ready(&window);
+        assert!(!read["settings"].as_array().unwrap().is_empty());
 
         call(&window, "machine_disconnect", json!({})).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1675,6 +1799,7 @@ EOF
         assert_eq!(imported["library"], library);
         assert_eq!(imported["added"], 1);
         assert_eq!(imported["replaced"], count);
+        assert_eq!(imported["skipped"], json!([]));
         assert_eq!(
             call(&window, "presets_library", json!({ "profile": null })).unwrap(),
             library
@@ -1687,6 +1812,120 @@ EOF
         )
         .unwrap();
         assert_eq!(deleted, starters);
+
+        let clb = dir.join("Phecda.clb");
+        std::fs::write(
+            &clb,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnLibrary DisplayName="Phecda">
+    <Material name="Peach Board">
+        <Entry Thickness="3.0000" Desc="Cutting">
+            <CutSetting type="Cut"><maxPower Value="55"/><speed Value="5"/></CutSetting>
+        </Entry>
+    </Material>
+</LightBurnLibrary>"#,
+        )
+        .unwrap();
+        state.pick(clb);
+        let imported = call(&window, "presets_import", json!({ "profile": null })).unwrap();
+        assert_eq!(imported["added"], 1);
+        let peach = &imported["library"]["presets"][count];
+        assert_eq!(peach["material"], "Peach Board");
+        assert_eq!(peach["settings"]["speed"], 300.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn art_lists_built_ins_and_adds_saves_and_deletes_user_items() {
+        use tauri::Manager;
+
+        let (app, window) = main_window();
+        let dir = std::env::temp_dir().join(format!("bf-ipc-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = app.state::<art::Art>();
+        state.use_dir(dir.join("art"));
+
+        let catalog = call(&window, "art_catalog", json!({})).unwrap();
+        assert_eq!(catalog["libraries"].as_array().unwrap().len(), 1);
+        assert_eq!(catalog["libraries"][0]["id"], "built-in");
+        assert_eq!(catalog["libraries"][0]["builtIn"], true);
+        let heart = call(
+            &window,
+            "art_item",
+            json!({ "library": "built-in", "id": "heart" }),
+        )
+        .unwrap();
+        assert_eq!(heart["category"], "Shapes");
+        let paths = heart["paths"].clone();
+        assert!(!paths.as_array().unwrap().is_empty());
+
+        // Add a file through the (stubbed) picker into a new library.
+        let svg = dir.join("Logos").join("badge.svg");
+        std::fs::create_dir_all(svg.parent().unwrap()).unwrap();
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" stroke="black" fill="none"/></svg>"#,
+        )
+        .unwrap();
+        state.pick(vec![svg]);
+        let added = call(
+            &window,
+            "art_add",
+            json!({ "target": { "kind": "new", "name": "Shop" }, "folder": false }),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(added["added"], 1);
+        assert_eq!(added["library"]["items"][0]["name"], "badge");
+        assert_eq!(added["library"]["items"][0]["category"], "Logos");
+        let library = added["library"]["id"].clone();
+
+        // Save paths (a selection) into it.
+        let saved = call(
+            &window,
+            "art_save",
+            json!({
+                "target": { "kind": "existing", "id": library },
+                "name": "Heart copy", "category": "Mine", "paths": paths
+            }),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(saved["library"]["items"].as_array().unwrap().len(), 2);
+        let item = saved["item"]["id"].clone();
+        let copy = call(
+            &window,
+            "art_item",
+            json!({ "library": library, "id": item }),
+        )
+        .unwrap();
+        assert_eq!(copy["paths"], paths);
+
+        let catalog = call(&window, "art_catalog", json!({})).unwrap();
+        assert_eq!(catalog["libraries"][1]["name"], "Shop");
+        let catalog = call(
+            &window,
+            "art_delete_item",
+            json!({ "library": library, "id": item }),
+        )
+        .unwrap();
+        assert_eq!(
+            catalog["libraries"][1]["items"].as_array().unwrap().len(),
+            1
+        );
+        let junk = dir.join("junk.lbart");
+        std::fs::write(&junk, b"nope").unwrap();
+        state.pick(vec![junk]);
+        let imported = call(&window, "art_import_lightburn", json!({})).unwrap();
+        assert_eq!(imported["libraries"], json!([]));
+        assert!(
+            imported["failed"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("junk.lbart: This isn't a LightBurn art library")
+        );
+        let refused = call(&window, "art_delete_library", json!({ "id": "built-in" }));
+        assert!(refused.unwrap_err().as_str().unwrap().contains("built-in"));
+        let catalog = call(&window, "art_delete_library", json!({ "id": library })).unwrap();
+        assert_eq!(catalog["libraries"].as_array().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

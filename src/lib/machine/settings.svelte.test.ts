@@ -5,7 +5,7 @@ import type { MachineSetting } from "#lib/bindings/MachineSetting.js";
 import type { PortInfo } from "#lib/bindings/PortInfo.js";
 import { PREVIEW_UNAVAILABLE } from "./adapter.js";
 import { previewSettings, type SettingsAdapter } from "./settings-adapter.js";
-import { DEFAULT_BED, MachineSettingsStore } from "./settings.svelte.js";
+import { DEFAULT_BED, MachineSettingsStore, NOT_CONFIGURABLE } from "./settings.svelte.js";
 
 const port: PortInfo = {
   key: "serial:COM3",
@@ -194,6 +194,53 @@ describe("machine settings", () => {
       }),
     );
     expect(store.profiles.map((p) => p.name)).toEqual(["Phecda"]);
+  });
+
+  it("waits to read on connect until the machine is idle, then reads once", async () => {
+    const { adapter, machine, emit } = fakeMachine();
+    const store = new MachineSettingsStore(adapter, machine, memory());
+    const gate = { open: false };
+    const stop = await store.start(() => gate.open);
+
+    emit(connected);
+    await settle();
+    expect(store.configurable).toBe(false);
+    expect(adapter.read).not.toHaveBeenCalled();
+
+    await store.readPending();
+    expect(adapter.read).not.toHaveBeenCalled();
+    expect(store.pending).toBe(true);
+
+    gate.open = true;
+    await store.readPending();
+    expect(adapter.read).toHaveBeenCalledOnce();
+    expect(store.settings).toHaveLength(1);
+    expect(store.pending).toBe(false);
+
+    await store.readPending();
+    expect(adapter.read).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("refuses reads and writes while the machine is held or running", async () => {
+    const { adapter, machine, emit } = fakeMachine();
+    const store = new MachineSettingsStore(adapter, machine, memory());
+    const gate = { open: true };
+    const stop = await store.start(() => gate.open);
+    emit(connected);
+    await settle();
+    expect(adapter.read).toHaveBeenCalledOnce();
+
+    gate.open = false;
+    expect(store.configurable).toBe(false);
+    await store.read();
+    expect(await store.write(32, "1")).toBe(false);
+
+    expect(store.error).toBe(NOT_CONFIGURABLE);
+    expect(adapter.read).toHaveBeenCalledOnce();
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(store.settings[0].value).toBe("0");
+    stop();
   });
 
   it("says why in the browser preview", async () => {

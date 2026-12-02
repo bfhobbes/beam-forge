@@ -17,7 +17,7 @@
   import { machineControl as control } from "./control.svelte.js";
   import { machineJob } from "./job.svelte.js";
   import OriginDiagram from "./OriginDiagram.svelte";
-  import { machineSettings } from "./settings.svelte.js";
+  import { machineSettings, NOT_CONFIGURABLE } from "./settings.svelte.js";
   import {
     CHECKLIST,
     cornerName,
@@ -69,7 +69,8 @@
       bed: { width: Number(width), height: Number(height) },
     });
     // Picks up max travel straight away.
-    if (saved && bedFromMachine && settingsRead) await machineSettings.read();
+    if (saved && bedFromMachine && settingsRead && control.canConfigure)
+      await machineSettings.read();
     if (saved) await checklist.resolve("bed", "done");
   }
 
@@ -270,7 +271,8 @@
       <Button
         size="sm"
         variant="outline"
-        disabled={!machine.connected || machineSettings.loading}
+        disabled={!control.canConfigure || machineSettings.loading}
+        title={control.canConfigure ? undefined : NOT_CONFIGURABLE}
         onclick={() => machineSettings.read()}
       >
         Read $$ again
@@ -289,7 +291,12 @@
       Laser mode is off ($32=0). GRBL then stops at the end of every move, so the laser lingers and
       burns dots at every corner. Turn it on before running jobs.
     </p>
-    <Button size="sm" disabled={machineSettings.writing !== null} onclick={laserModeOn}>
+    <Button
+      size="sm"
+      disabled={machineSettings.writing !== null || !control.canConfigure}
+      title={control.canConfigure ? undefined : NOT_CONFIGURABLE}
+      onclick={laserModeOn}
+    >
       Write $32=1
     </Button>
   {:else}

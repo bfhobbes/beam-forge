@@ -73,7 +73,7 @@ function fakeAdapter() {
         }
       }
       put(profile, presets);
-      return { library: library(presets), added, replaced };
+      return { library: library(presets), added, replaced, skipped: [] };
     },
   };
   return adapter;

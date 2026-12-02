@@ -20,7 +20,10 @@ export interface PresetAdapter {
   remove(profile: string | null, id: string): Promise<PresetLibrary>;
   /** Shows the save dialog and writes the library; null if the user cancelled. */
   exportLibrary(profile: string | null, name: string): Promise<string | null>;
-  /** Shows the open dialog and merges the file in; null if the user cancelled. */
+  /**
+   * Shows the open dialog and merges the file (a Beam Forge library or a
+   * LightBurn `.clb`) in; null if the user cancelled.
+   */
   importLibrary(profile: string | null): Promise<PresetImport | null>;
 }
 

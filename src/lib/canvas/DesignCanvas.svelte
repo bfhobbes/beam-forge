@@ -9,6 +9,7 @@
   import { selection } from "#lib/document/selection.svelte.js";
   import { arrowDirection, machineControl } from "#lib/machine/control.svelte.js";
   import { bedBounds, type Bed } from "./bed.js";
+  import { canvasTarget } from "./canvas-target.js";
   import { drawFrame, readTheme, RULER_SIZE, type CanvasTheme } from "./render.js";
   import type { ShapeTool } from "./draw.js";
   import { DrawTool } from "./draw-tool.svelte.js";
@@ -245,6 +246,30 @@
     const rect = canvas!.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
+
+  // Lets other panels (the art library) place things in view or at a drop point.
+  onMount(() =>
+    canvasTarget.register({
+      centre: () =>
+        view && size.width > 0
+          ? screenToWorld(view, {
+              x: content.x + content.width / 2,
+              y: content.y + content.height / 2,
+            })
+          : null,
+      worldAt: (client) => {
+        if (!view || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        const at = { x: client.x - rect.left, y: client.y - rect.top };
+        const inside =
+          at.x >= content.x &&
+          at.y >= content.y &&
+          at.x <= content.x + content.width &&
+          at.y <= content.y + content.height;
+        return inside ? screenToWorld(view, at) : null;
+      },
+    }),
+  );
 
   function onwheel(event: WheelEvent) {
     if (!view) return;
