@@ -1,31 +1,31 @@
 {
-  "version": "0.2.5",
-  "notes": "## What's Changed\n* Draw the machine profile's bed on the canvas by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/35\n* Snapping and alignment guides (1/2): objects, bed and grid by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/36\n* Snapping and alignment guides (2/2): equal-spacing hints by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/37\n* First-run machine setup checklist by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/38\n* Import LightBurn material libraries (.clb) by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/48\n* Release 0.2.5 by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/51\n\n\n**Full Changelog**: https://github.com/bfhobbes/beam-forge/compare/v0.2.4...v0.2.5",
-  "pub_date": "2026-12-02T00:44:58Z",
+  "version": "0.2.6",
+  "notes": "## What's Changed\n* Art library: searchable clip art to drop into the design by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/52\n* Import LightBurn art libraries (.lbart) by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/53\n* Release 0.2.6 by @bfhobbes in https://github.com/bfhobbes/beam-forge/pull/54\n\n\n**Full Changelog**: https://github.com/bfhobbes/beam-forge/compare/v0.2.5...v0.2.6",
+  "pub_date": "2026-12-02T06:31:32Z",
   "platforms": {
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGk0RURMZXJkdmtRNDZwNEZuUGRzTWVFcnFCRlpYalhuY1U5VTJaZldKRWxMUk10UW9WckFKWDNPSmtrZlh1MTNIR0RKNnNVQ2wvcG5ycExZbnB0bUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMjM0CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjUKNDBHNWxIdGx5aVVyVEVMNWo4c3cwVWtSNFgxNEJsVDJYdnRtWlB2dE1QeFkxNGI0SjcydHJzMFlOTkgxbkwxdFJhQkFtLzNsbE8vOWo2LzNjcml2Q3c9PQo=",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGlFRlRqdTlUd0hLRlRhUlE3c05RNWVpR1lsOGZzdE80TkozYzhRelVoaTlYMlpwZVJkcmpUbWsyZlhmeUZ0SDhmYUUzbEw4S3RXVEg1Uk1JSjhLbHdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkzMDIxCWZpbGU6QmVhbSBGb3JnZV8wLjIuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjYKUUtzZDFCV1h0RDAzck13eGRpWUwyYi8zQXFwZXcveTFFalBjOUJOUTBNd2lMNVdlaEZzZWZhcFpBVGNwdEVMalVtVkVnMENsWmhFQXVLbzNKUHd6Q1E9PQo=",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_x64-setup.exe"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbHNCMVF5RUZXWGdrMCtBZmd3WU9NVHNMa0VjT24zdFFpLys1OUtMZDQxS1k4NFZ3UUFqN0VQZjJTTDVnelZKMUxsVWlnYVpIRzdiMGNDaGR6WlVjTUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMjM0CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV94NjRfZW4tVVMubXNpCXZlcnNpb246MC4yLjUKVG9PVlZ6bU4xek1YZ3NHZGF1cGM5Sy9EeGFXSHY0cURzRlRCTG4wcmhpTlFrYnNUNVRNTURYdXEvTGRUOWp3cTdpdEJ4Qmg1VC9naDVZVXVaMXRTQkE9PQo=",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbG8vVG8vWUhyVXErSGxlVFNDU1F4bHVGTFJuUlFSa1lNUVdjRytpZ29ITyt3eDRSSjZNazR0WGxPUWdDZUpJWDNjeHZhcTJ3VEVRYk5rQm5PemVocXdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkzMDIxCWZpbGU6QmVhbSBGb3JnZV8wLjIuNl94NjRfZW4tVVMubXNpCXZlcnNpb246MC4yLjYKSzN6bmQxK2RhSld1ckVSWkMwOTNYQ1o1L1lDOTViVTVTazN1V1JmcHZJMEY5NHJ4L1pHa2F5NExxMzNoNzlUK3dIanFVRUhuYkVwb1FaNXBJU0RIQ2c9PQo=",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_x64_en-US.msi"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbHJrbWowb3JvdncvcW5nUXRsZ2xBckNzeDhhdXFqT1EyZ3pWWG5GYlNEWkFsUGpMOUlhS2g1Z0JvdWFHeGdNYXFrLy9tNzF5UTZ1ZHdtenBCSEd3cUFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMDc2CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMi41CnJ3aktMdmR4L1dVRkVyM2g0OWJRYzJKZnVZRldMVE92K2E2c1c4MWgyYVE0akYrcGJYN2VRS01seG03MXFTemNzc1k2M2g5MHFnV2ZpTzR2MUIxTkFnPT0K",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGpKWVBRU3R2QUk5dWhBenN5VWhUL3ppMWpRc0k3RWNsNkltSUJ1UHNSMENnc1dxS1VENnBlT09zWjRQaHl6ZzNyZEQwVVkrcFRPcU1zQVBrcXc2OEFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkyNjg5CWZpbGU6QmVhbSBGb3JnZV8wLjIuNl9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMi42CjVrZ1Y3Yy9SWG16UExJL3M4dXlTdU8ydG5xb0JuNGhJSlZXUzhhNGY5M2VWcWs4ZGFMazdaNFk5bThMdnhlRVNKYVJkRmNUbzNnbDNHa0lFSWRuYkFnPT0K",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_amd64.AppImage"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGxQM1lFaXAwMi9naGprek5tTzA5bmRESkZoOTdCNWpCemZKN0t0TFR2OU9UYllJTkcxWkFyK2NsT2ZpalhDWnhDRnBIWDdlWk4zZ0diRVkyNFRPdWdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMDc2CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV9hbWQ2NC5kZWIJdmVyc2lvbjowLjIuNQpKcmthTTE3bWRtMktvUVZ3Kzg2Um5oVzVBMS8wcStRZmpYYnBJNnErMllkeXhUbnhhbTNLKzhscnF5dTlnL2RRRmVkQmZ5R1hmRVhlTk5rTllNNDBDUT09Cg==",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_amd64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbHN6cTN1eGNNUm9Ua3JHaGJRUXcrbzhkMDNjZnNSTXdkbFc1UklvWC91LzFmSHRhYk5adDFmT0I1SzUxTGRycENlK0wrWHMvbWlvcFM1ZmlnemFzYlFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkyNjg5CWZpbGU6QmVhbSBGb3JnZV8wLjIuNl9hbWQ2NC5kZWIJdmVyc2lvbjowLjIuNgpIOVU4Nmlmd2NqRXdZTWpqU2x0WS9kTzQ4ZlJpMFVrU3UveEFJVVVndVRNd0FDaEN6aUxCdE1GWDFwendRZG1qK1BLQzNlRWUxakFpS210Qk1jSWxEUT09Cg==",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_amd64.deb"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGk0RURMZXJkdmtRNDZwNEZuUGRzTWVFcnFCRlpYalhuY1U5VTJaZldKRWxMUk10UW9WckFKWDNPSmtrZlh1MTNIR0RKNnNVQ2wvcG5ycExZbnB0bUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMjM0CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjUKNDBHNWxIdGx5aVVyVEVMNWo4c3cwVWtSNFgxNEJsVDJYdnRtWlB2dE1QeFkxNGI0SjcydHJzMFlOTkgxbkwxdFJhQkFtLzNsbE8vOWo2LzNjcml2Q3c9PQo=",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGlFRlRqdTlUd0hLRlRhUlE3c05RNWVpR1lsOGZzdE80TkozYzhRelVoaTlYMlpwZVJkcmpUbWsyZlhmeUZ0SDhmYUUzbEw4S3RXVEg1Uk1JSjhLbHdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkzMDIxCWZpbGU6QmVhbSBGb3JnZV8wLjIuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjYKUUtzZDFCV1h0RDAzck13eGRpWUwyYi8zQXFwZXcveTFFalBjOUJOUTBNd2lMNVdlaEZzZWZhcFpBVGNwdEVMalVtVkVnMENsWmhFQXVLbzNKUHd6Q1E9PQo=",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbHJrbWowb3JvdncvcW5nUXRsZ2xBckNzeDhhdXFqT1EyZ3pWWG5GYlNEWkFsUGpMOUlhS2g1Z0JvdWFHeGdNYXFrLy9tNzF5UTZ1ZHdtenBCSEd3cUFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTcyMDc2CWZpbGU6QmVhbSBGb3JnZV8wLjIuNV9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMi41CnJ3aktMdmR4L1dVRkVyM2g0OWJRYzJKZnVZRldMVE92K2E2c1c4MWgyYVE0akYrcGJYN2VRS01seG03MXFTemNzc1k2M2g5MHFnV2ZpTzR2MUIxTkFnPT0K",
-      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.5/Beam.Forge_0.2.5_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNVpKM3RETStpbGpKWVBRU3R2QUk5dWhBenN5VWhUL3ppMWpRc0k3RWNsNkltSUJ1UHNSMENnc1dxS1VENnBlT09zWjRQaHl6ZzNyZEQwVVkrcFRPcU1zQVBrcXc2OEFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTkyNjg5CWZpbGU6QmVhbSBGb3JnZV8wLjIuNl9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMi42CjVrZ1Y3Yy9SWG16UExJL3M4dXlTdU8ydG5xb0JuNGhJSlZXUzhhNGY5M2VWcWs4ZGFMazdaNFk5bThMdnhlRVNKYVJkRmNUbzNnbDNHa0lFSWRuYkFnPT0K",
+      "url": "https://github.com/bfhobbes/beam-forge/releases/download/v0.2.6/Beam.Forge_0.2.6_amd64.AppImage"
     }
   }
 }
