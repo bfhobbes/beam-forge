@@ -4,6 +4,9 @@
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import Actions from "#lib/actions/Actions.svelte";
   import FileImport from "#lib/import/FileImport.svelte";
+  import ArtLibraryDialog from "#lib/art/ArtLibraryDialog.svelte";
+  import { artDialog } from "#lib/art/dialog.svelte.js";
+  import { artLibrary } from "#lib/art/library.svelte.js";
   import JobSetupDialog from "#lib/gcode/JobSetupDialog.svelte";
   import TestGridDialog from "#lib/test-grid/TestGridDialog.svelte";
   import ProjectFiles from "#lib/project/ProjectFiles.svelte";
@@ -63,6 +66,39 @@
       ...editActions(editor, selection, { pasteTarget: () => lastCursor }),
       // The active machine profile's bed, as the canvas draws it.
       ...arrangeActions(editor, selection, () => machineSettings.bed),
+      {
+        id: "art.show",
+        title: "Show the art library",
+        group: "Art",
+        keywords: ["clip art", "shapes", "icons", "arrows", "frames", "library", "symbols"],
+        run: () => (inspectorTab = "art"),
+      },
+      {
+        id: "art.add",
+        title: "Add art to the art library…",
+        group: "Art",
+        keywords: ["clip art", "import", "svg", "dxf", "folder", "library"],
+        enabled: () => artLibrary.available,
+        hint: "The art library needs the desktop app",
+        run: () => {
+          inspectorTab = "art";
+          artDialog.open("add");
+        },
+      },
+      {
+        id: "art.save-selection",
+        title: "Save selection to art library…",
+        group: "Art",
+        keywords: ["clip art", "logo", "keep", "reuse", "library"],
+        enabled: () => artLibrary.available && artLibrary.canSaveSelection,
+        hint: artLibrary.available
+          ? "Select something first"
+          : "The art library needs the desktop app",
+        run: () => {
+          inspectorTab = "art";
+          artDialog.open("save");
+        },
+      },
       {
         id: "machine.setup",
         title: "Set up this machine…",
@@ -134,6 +170,7 @@
   </div>
   <Actions />
   <FileImport />
+  <ArtLibraryDialog />
   <ProjectFiles />
   <JobSetupDialog />
   <TestGridDialog />

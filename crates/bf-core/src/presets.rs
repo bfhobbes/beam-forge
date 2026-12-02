@@ -466,7 +466,7 @@ impl PresetStore {
 
 /// Writes through a temporary file and a rename, so a crash mid-write never
 /// leaves half a library in place of a good one.
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

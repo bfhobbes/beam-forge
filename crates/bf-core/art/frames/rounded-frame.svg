@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+  <path d="M6 0 L54 0 C57.314 0 60 2.686 60 6 L60 34 C60 37.314 57.314 40 54 40 L6 40 C2.686 40 0 37.314 0 34 L0 6 C0 2.686 2.686 0 6 0 Z" fill="none" stroke="#000000" stroke-width="0.2"/>
+  <path d="M7 3 L53 3 C55.209 3 57 4.791 57 7 L57 33 C57 35.209 55.209 37 53 37 L7 37 C4.791 37 3 35.209 3 33 L3 7 C3 4.791 4.791 3 7 3 Z" fill="none" stroke="#000000" stroke-width="0.2"/>
+</svg>
