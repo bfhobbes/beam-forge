@@ -1,7 +1,8 @@
 //! Running a GCode file, or a job generated from the design, on the
 //! connected machine.
 //!
-//! `machine_run_file` asks for a file and streams it;
+//! `machine_pick_file` asks for a file, scans it and returns its pre-run
+//! checklist; `machine_run_file` checks it again and streams it;
 //! `machine_run_document` generates GCode from the design in memory and
 //! streams that the same way; `machine_frame` streams the job's frame.
 //! Pause, resume and stop act on the running job, and `machine_override`
@@ -15,18 +16,24 @@
 //! `machine_job_stop_wait` stops a job and waits until the machine is idle
 //! with the laser off, for closing the app mid-job.
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use bf_core::gcode::{DesignRun, FrameShape, JobPlacement, JobSummary, RunPlan, frame, run};
+use bf_core::gcode::{
+    DesignRun, FrameShape, JobPlacement, JobSummary, RunPlan, frame, run, scan_reader,
+};
 use bf_core::machine::{
     ConnectionHandle, Job, JobProgress, MachineProfile, OverrideKind, Preflight, PreflightCheckId,
-    SendError, preflight,
+    SendError, preflight, preflight_file,
 };
 use bf_core::project::DesignDocument;
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
+use ts_rs::TS;
 
 use super::Machine;
 
@@ -42,7 +49,7 @@ pub const STOP_WAIT: Duration = Duration::from_secs(25);
 /// File extensions offered in the file dialog.
 const GCODE_EXTENSIONS: &[&str] = &["gcode", "nc", "gc", "ngc", "tap"];
 
-/// The file the next `machine_run_file` streams instead of asking, for tests
+/// The file the next `machine_pick_file` checks instead of asking, for tests
 /// (the native dialog can't run under the mock runtime).
 #[derive(Default)]
 pub struct JobPicker(Mutex<Option<PathBuf>>);
@@ -54,10 +61,54 @@ impl JobPicker {
     }
 }
 
-/// Asks for a GCode file and streams it to the machine. Returns the job's
-/// name, or `None` if the user cancelled the dialog.
+/// The file `machine_pick_file` checked, which `machine_run_file` streams.
+/// Its path never comes from the frontend.
+#[derive(Default)]
+pub struct PendingFile(Mutex<Option<CheckedFile>>);
+
+/// A picked file as it was when it was scanned.
+struct CheckedFile {
+    path: PathBuf,
+    stamp: FileStamp,
+    summary: JobSummary,
+}
+
+/// What tells whether a file changed since it was checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(FileStamp {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+}
+
+/// A picked GCode file and its pre-run checklist.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PickedFile {
+    /// The file's name, which the job runs under.
+    pub name: String,
+    pub preflight: Preflight,
+}
+
+/// Asks for a GCode file, scans it against `profile` (the active machine
+/// profile; GRBL defaults when there is none) and returns its pre-run
+/// checklist. The file is held for `machine_run_file`. `None` if the user
+/// cancelled the dialog.
 #[tauri::command]
-pub async fn machine_run_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+pub async fn machine_pick_file<R: Runtime>(
+    app: AppHandle<R>,
+    profile: Option<MachineProfile>,
+) -> Result<Option<PickedFile>, String> {
     // Check before asking, so the user doesn't pick a file for nothing.
     ready(&handle(&app)?)?;
     let picked = app.state::<JobPicker>().0.lock().unwrap().take();
@@ -76,17 +127,84 @@ pub async fn machine_run_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<St
                 file.into_path().map_err(|error| error.to_string())?
             }
         };
-        let job = Job::from_file(&path)
-            .map_err(|error| format!("Couldn't read {}: {error}", path.display()))?;
-        let name = job.name.clone();
+        let unreadable =
+            |error: std::io::Error| format!("Couldn't read {}: {error}", path.display());
+        let stamp = FileStamp::of(&path).map_err(unreadable)?;
+        let bed = profile.clone().unwrap_or_default();
+        let file = File::open(&path).map_err(unreadable)?;
+        let summary = scan_reader(BufReader::new(file), &bed).map_err(unreadable)?;
         // The connection may have changed while the dialog was open.
-        handle(&dialog)?
-            .start_job(job)
-            .map_err(|error| error.to_string())?;
-        Ok(Some(name))
+        let handle = handle(&dialog)?;
+        let preflight = file_checks(&dialog, &handle, profile.as_ref(), &summary);
+        let name = file_name(&path);
+        *dialog.state::<PendingFile>().0.lock().unwrap() = Some(CheckedFile {
+            path,
+            stamp,
+            summary,
+        });
+        Ok(Some(PickedFile { name, preflight }))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Streams the file `machine_pick_file` checked. Runs its pre-run checks
+/// again against the machine as last reported, refusing on any that blocks
+/// or warns and isn't in `acknowledged`, and refuses if the file changed
+/// since it was checked. Returns the job's name. Starting resets the
+/// overrides to 100%.
+#[tauri::command]
+pub async fn machine_run_file<R: Runtime>(
+    app: AppHandle<R>,
+    profile: Option<MachineProfile>,
+    acknowledged: Option<Vec<PreflightCheckId>>,
+) -> Result<String, String> {
+    let handle = handle(&app)?;
+    ready(&handle)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending = app.state::<PendingFile>();
+        let mut pending = pending.0.lock().unwrap();
+        let Some(checked) = pending.as_ref() else {
+            return Err("Pick a GCode file first.".to_string());
+        };
+        let name = file_name(&checked.path);
+        if FileStamp::of(&checked.path).ok().as_ref() != Some(&checked.stamp) {
+            *pending = None;
+            return Err(format!(
+                "{name} changed since it was checked. Run it again to check it."
+            ));
+        }
+        let checks = file_checks(&app, &handle, profile.as_ref(), &checked.summary);
+        if let Some(refusal) = checks.refusal(&acknowledged.unwrap_or_default()) {
+            return Err(refusal);
+        }
+        let job = Job::from_file(&checked.path)
+            .map_err(|error| format!("Couldn't read {}: {error}", checked.path.display()))?;
+        handle.start_job(job).map_err(|error| error.to_string())?;
+        *pending = None;
+        Ok(name)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The name a file runs under, as `Job::from_file` names it.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into(),
+    )
+}
+
+/// The pre-run checks for a file against the machine as last reported.
+fn file_checks<R: Runtime>(
+    app: &AppHandle<R>,
+    handle: &ConnectionHandle,
+    profile: Option<&MachineProfile>,
+    summary: &JobSummary,
+) -> Preflight {
+    let status = Machine::of(app).lock().status.clone();
+    preflight_file(profile, status.as_ref(), handle.homed(), summary)
 }
 
 /// The pre-run checklist for the design, placed as `placement` says: the

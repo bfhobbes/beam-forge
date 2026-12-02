@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { CircleCheck, Frame, OctagonX, TriangleAlert, X } from "@lucide/svelte";
+  import { Frame, TriangleAlert, X } from "@lucide/svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
   import type { JobAnchor } from "#lib/bindings/gcode/JobAnchor.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -8,7 +8,8 @@
   import { editor } from "#lib/document/editor.svelte.js";
   import { machine } from "#lib/machine/connection.svelte.js";
   import { machineJob } from "#lib/machine/job.svelte.js";
-  import { blocked, preflightPrefs as prefs } from "#lib/machine/preflight.svelte.js";
+  import { blocked } from "#lib/machine/preflight.svelte.js";
+  import PreflightChecklist from "#lib/machine/PreflightChecklist.svelte";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import { formatPosition, mm } from "#lib/machine/status.js";
   import { ANCHORS, START_FROM, frameLaserLabel, jobSetup as setup } from "./job-setup.svelte.js";
@@ -110,68 +111,21 @@
         </Dialog.Description>
       </Dialog.Header>
 
-      <ul aria-label="Pre-run checks" class="space-y-2 text-sm">
-        {#each checks as item (item.id)}
-          <li class="flex items-start gap-2">
-            {#if item.level === "pass"}
-              <CircleCheck
-                class="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                aria-label="Passed"
-              />
-            {:else if item.level === "warn"}
-              <TriangleAlert
-                class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
-                aria-label="Warning"
-              />
-            {:else}
-              <OctagonX
-                class="mt-0.5 size-4 shrink-0 text-destructive"
-                aria-label="Blocks the job"
-              />
-            {/if}
-            <div class="min-w-0 space-y-1">
-              <p class={item.level === "pass" ? "text-muted-foreground" : "font-medium"}>
-                {item.title}
-              </p>
-              {#if item.detail}
-                <p class="text-xs text-muted-foreground">{item.detail}</p>
-              {/if}
-              {#if item.id === "framed" && item.level !== "pass"}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!setup.canFrame}
-                  title={frameLaserLabel(profile)}
-                  onclick={() => void setup.frame()}
-                >
-                  <Frame />Frame now
-                </Button>
-              {/if}
-            </div>
-          </li>
-        {/each}
-      </ul>
-
-      <div class="space-y-1 text-xs text-muted-foreground">
-        <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            class="size-3.5 accent-primary"
-            checked={prefs.alwaysShow}
-            onchange={(event) => prefs.setAlwaysShow(event.currentTarget.checked)}
-          />
-          Show this checklist even when everything passes
-        </label>
-        <label class="flex items-center gap-2">
-          <input
-            type="checkbox"
-            class="size-3.5 accent-primary"
-            checked={prefs.askFramed}
-            onchange={(event) => prefs.setAskFramed(event.currentTarget.checked)}
-          />
-          Ask whether the job was framed
-        </label>
-      </div>
+      <PreflightChecklist items={checks} askFramed>
+        {#snippet action(item)}
+          {#if item.id === "framed" && item.level !== "pass"}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!setup.canFrame}
+              title={frameLaserLabel(profile)}
+              onclick={() => void setup.frame()}
+            >
+              <Frame />Frame now
+            </Button>
+          {/if}
+        {/snippet}
+      </PreflightChecklist>
       {#if setup.error}
         <p role="alert" class="text-sm text-destructive">{setup.error}</p>
       {/if}

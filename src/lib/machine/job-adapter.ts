@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { JobProgress } from "#lib/bindings/JobProgress.js";
 import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
 import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
+import type { PickedFile } from "#lib/bindings/PickedFile.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
 import type { PreflightCheckId } from "#lib/bindings/PreflightCheckId.js";
 import type { FrameShape } from "#lib/bindings/gcode/FrameShape.js";
@@ -38,8 +39,18 @@ export interface FrameRequest {
 
 /** Typed access to the job commands and events in `src-tauri/src/machine/job.rs`. */
 export interface JobAdapter {
-  /** Asks for a GCode file and streams it. The job's name, or null if cancelled. */
-  runFile(): Promise<string | null>;
+  /**
+   * Asks for a GCode file and checks it against `profile` (the active
+   * machine profile; GRBL defaults when null). Its name and pre-run
+   * checklist, or null if cancelled. The file is held for `runFile`.
+   */
+  pickFile(profile: MachineProfile | null): Promise<PickedFile | null>;
+  /**
+   * Streams the file `pickFile` checked. Refuses if any check blocks, or
+   * warns and isn't in `acknowledged`, by the time it would start, or if the
+   * file changed since it was checked. The job's name.
+   */
+  runFile(profile: MachineProfile | null, acknowledged: PreflightCheckId[]): Promise<string>;
   /** The pre-run checklist for the job `runDocument` would run. */
   preflight(job: DocumentJob): Promise<Preflight>;
   /**
@@ -67,7 +78,8 @@ export interface JobAdapter {
 }
 
 export const desktopJob: JobAdapter = {
-  runFile: () => invoke<string | null>("machine_run_file"),
+  pickFile: (profile) => invoke<PickedFile | null>("machine_pick_file", { profile }),
+  runFile: (profile, acknowledged) => invoke<string>("machine_run_file", { profile, acknowledged }),
   preflight: ({ document, profile, placement, name }) =>
     invoke<Preflight>("machine_preflight", { document, profile, placement, name }),
   runDocument: (job) => invoke<RunPlan>("machine_run_document", { ...job }),
@@ -83,6 +95,9 @@ export const desktopJob: JobAdapter = {
 
 // The browser preview has no machine to stream to.
 export const previewJob: JobAdapter = {
+  pickFile: async () => {
+    throw new Error(PREVIEW_UNAVAILABLE);
+  },
   runFile: async () => {
     throw new Error(PREVIEW_UNAVAILABLE);
   },

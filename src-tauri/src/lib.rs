@@ -43,6 +43,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
         .manage(machine::settings::Profiles::default())
         .manage(machine::safety::RealHardwareGate::default())
         .manage(machine::job::JobPicker::default())
+        .manage(machine::job::PendingFile::default())
         .manage(gcode::ExportPicker::default())
         .manage(project::ProjectFiles::default())
         .manage(presets::Presets::default())
@@ -69,6 +70,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
             machine::control::machine_command,
             machine::control::machine_test_fire,
             machine::control::machine_test_home,
+            machine::job::machine_pick_file,
             machine::job::machine_run_file,
             machine::job::machine_preflight,
             machine::job::machine_run_document,
@@ -1091,8 +1093,21 @@ EOF
         let long = dir.join("long.nc");
         std::fs::write(&long, "G1 X50 F600\nG1 X0\n").unwrap();
         let picker = || app.state::<machine::job::JobPicker>();
+        // A laser on a 200 x 200 mm bed, without homing: files on the bed pass.
+        let profile = laser_profile();
+        let pick = || call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap();
+        let run = || {
+            call(
+                &window,
+                "machine_run_file",
+                json!({ "profile": profile, "acknowledged": [] }),
+            )
+        };
 
-        let refused = call(&window, "machine_run_file", json!({})).unwrap_err();
+        let refused =
+            call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap_err();
+        assert_eq!(refused, "Connect to the machine first.");
+        let refused = run().unwrap_err();
         assert_eq!(refused, "Connect to the machine first.");
         let port = serve_simulator();
         call(
@@ -1104,8 +1119,22 @@ EOF
         // Let the first status report arrive, so the machine is known idle.
         std::thread::sleep(Duration::from_millis(300));
 
+        assert_eq!(run().unwrap_err(), "Pick a GCode file first.");
         picker().pick(short);
-        let name = call(&window, "machine_run_file", json!({})).unwrap();
+        let picked = pick();
+        assert_eq!(picked["name"], "short.gcode");
+        let flagged: Vec<&Value> = picked["preflight"]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|check| check["level"] != "pass")
+            .collect();
+        assert!(flagged.is_empty(), "{picked}");
+        assert_eq!(
+            picked["preflight"]["checks"][5]["title"],
+            "No constant-power (M3) cutting"
+        );
+        let name = run().unwrap();
         assert_eq!(name, "short.gcode");
         let (_, finished) = wait_for(0, "finished");
         assert_eq!(finished["acknowledged"], 3);
@@ -1115,9 +1144,12 @@ EOF
 
         let from = jobs.lock().unwrap().len();
         picker().pick(long);
-        call(&window, "machine_run_file", json!({})).unwrap();
+        pick();
+        run().unwrap();
         let (from, _) = wait_for(from, "running");
-        let again = call(&window, "machine_run_file", json!({})).unwrap_err();
+        let again = call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap_err();
+        assert_eq!(again, "A job is already running.");
+        let again = run().unwrap_err();
         assert_eq!(again, "A job is already running.");
         let disconnect = call(&window, "machine_disconnect", json!({})).unwrap_err();
         assert_eq!(disconnect, "A job is running. Stop it first.");
@@ -1132,6 +1164,110 @@ EOF
         let (_, stopped) = wait_for(from, "stopped");
         assert_eq!(stopped["state"]["warning"], Value::Null, "{stopped}");
         assert_eq!(stopped["name"], "long.nc");
+
+        call(&window, "machine_disconnect", json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A laser (`$32=1`) on a 200 x 200 mm bed without homing.
+    fn laser_profile() -> Value {
+        serde_json::to_value(bf_core::machine::MachineProfile {
+            laser_mode: true,
+            homing: false,
+            ..bf_core::machine::MachineProfile::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn runs_a_file_only_once_its_checks_pass_or_are_acknowledged() {
+        use std::time::{Duration, Instant};
+        use tauri::Manager;
+
+        let (app, window) = main_window();
+        let (port, sim) = serve_shared_simulator(bf_sim::Profile::diode_laser());
+        call(
+            &window,
+            "machine_connect",
+            json!({ "port": tcp_port(port) }),
+        )
+        .unwrap();
+        // Let the first status report arrive, so the machine is known idle.
+        std::thread::sleep(Duration::from_millis(300));
+        let dir = std::env::temp_dir().join(format!("bf-ipc-file-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let profile = laser_profile();
+        let pick = |path: &std::path::Path| {
+            app.state::<machine::job::JobPicker>()
+                .pick(path.to_path_buf());
+            call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap()
+        };
+        let run = |acknowledged: Value| {
+            call(
+                &window,
+                "machine_run_file",
+                json!({ "profile": profile, "acknowledged": acknowledged }),
+            )
+        };
+        // Waits for the job `name` to finish.
+        let finished = |name: &str| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let job = call(&window, "machine_job", json!({})).unwrap();
+                if job["name"] == name && job["state"]["state"] == "finished" {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the job didn't finish");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let received = || {
+            let sim = sim.lock().unwrap();
+            let mut lines = String::new();
+            for event in sim.events() {
+                if let bf_sim::Event::Received { bytes, .. } = event
+                    && bytes.ends_with(b"\n")
+                {
+                    lines.push_str(&String::from_utf8_lossy(bytes));
+                }
+            }
+            lines
+        };
+
+        // 250 mm on a 200 mm bed: refused until the bounds warning is acknowledged.
+        let wide = dir.join("wide.gcode");
+        std::fs::write(&wide, "G21 G90\nG1 X250 F3000\nG0 X0\n").unwrap();
+        let picked = pick(&wide);
+        let bounds = &picked["preflight"]["checks"][3];
+        assert_eq!(bounds["id"], "bounds");
+        assert_eq!(bounds["level"], "warn", "{picked}");
+        let refused = run(json!([])).unwrap_err();
+        assert!(
+            refused.as_str().unwrap().starts_with("Job leaves the bed."),
+            "{refused}"
+        );
+        assert!(!received().contains("X250"), "streamed after a refusal");
+        assert_eq!(run(json!(["bounds"])).unwrap(), "wide.gcode");
+        finished("wide.gcode");
+        assert!(received().contains("G1 X250 F3000"));
+
+        // A file changed between its check and its run is refused, and has to be picked again.
+        let edited = dir.join("edited.gcode");
+        std::fs::write(&edited, "G21 G90\nG1 X5 F3000\n").unwrap();
+        let picked = pick(&edited);
+        assert_eq!(picked["name"], "edited.gcode");
+        std::fs::write(&edited, "G21 G90\nG1 X5 F3000\nG1 X190\n").unwrap();
+        let refused = run(json!([])).unwrap_err();
+        assert_eq!(
+            refused,
+            "edited.gcode changed since it was checked. Run it again to check it."
+        );
+        assert!(!received().contains("X190"), "streamed a changed file");
+        assert_eq!(run(json!([])).unwrap_err(), "Pick a GCode file first.");
+        pick(&edited);
+        assert_eq!(run(json!([])).unwrap(), "edited.gcode");
+        finished("edited.gcode");
+        assert!(received().contains("G1 X190"));
 
         call(&window, "machine_disconnect", json!({})).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1374,7 +1510,14 @@ EOF
         std::fs::write(&file, "G21 G90\nM8\nM4 S500\nG1 X100 F600\nG1 X0\n").unwrap();
         let burning = |sim: &Arc<Mutex<bf_sim::Simulator>>| {
             app.state::<machine::job::JobPicker>().pick(file.clone());
-            call(&window, "machine_run_file", json!({})).unwrap();
+            let profile = laser_profile();
+            call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap();
+            call(
+                &window,
+                "machine_run_file",
+                json!({ "profile": profile, "acknowledged": [] }),
+            )
+            .unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             while sim.lock().unwrap().laser_power() == 0.0 {
                 assert!(Instant::now() < deadline, "the laser never came on");

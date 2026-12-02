@@ -5,6 +5,7 @@
   import Actions from "#lib/actions/Actions.svelte";
   import FileImport from "#lib/import/FileImport.svelte";
   import JobSetupDialog from "#lib/gcode/JobSetupDialog.svelte";
+  import RunFileChecklist from "#lib/machine/RunFileChecklist.svelte";
   import TestGridDialog from "#lib/test-grid/TestGridDialog.svelte";
   import ProjectFiles from "#lib/project/ProjectFiles.svelte";
   import { project } from "#lib/project/project.svelte.js";
@@ -136,5 +137,6 @@
   <FileImport />
   <ProjectFiles />
   <JobSetupDialog />
+  <RunFileChecklist />
   <TestGridDialog />
 </Tooltip.Provider>

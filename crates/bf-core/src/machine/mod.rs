@@ -39,7 +39,7 @@ pub use overrides::{
 };
 pub use preflight::{
     CheckLevel, Preflight, PreflightCheck, PreflightCheckId, check_bounds, check_constant_power,
-    check_homed, check_laser_mode, check_machine_ready, check_overrides, preflight,
+    check_homed, check_laser_mode, check_machine_ready, check_overrides, preflight, preflight_file,
 };
 pub(crate) use profile::valid_id;
 pub use profile::{

@@ -3,8 +3,11 @@ import { ActionRegistry } from "#lib/actions/registry.svelte.js";
 import type { JobProgress } from "#lib/bindings/JobProgress.js";
 import type { JobState } from "#lib/bindings/JobState.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
+import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
 import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
+import type { PickedFile } from "#lib/bindings/PickedFile.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
+import type { PreflightCheckId } from "#lib/bindings/PreflightCheckId.js";
 import type { RunPlan } from "#lib/bindings/gcode/RunPlan.js";
 import { Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
 import { emptyDocument } from "#lib/document/model.js";
@@ -86,7 +89,15 @@ function status(x: number, y: number): MachineStatus {
 function fakeAdapter(current: JobProgress | null = null) {
   let emit: (progress: JobProgress) => void = () => {};
   const adapter = {
-    runFile: vi.fn(async (): Promise<string | null> => "sample-job.gc"),
+    pickFile: vi.fn(async (_profile: MachineProfile | null): Promise<PickedFile | null> => ({
+      name: "sample-job.gc",
+      preflight: {
+        checks: [{ id: "machineReady", level: "pass", title: "Machine idle", detail: null }],
+      },
+    })),
+    runFile: vi.fn(
+      async (_profile: MachineProfile | null, _acknowledged: PreflightCheckId[]) => "sample-job.gc",
+    ),
     preflight: vi.fn(async (_job: unknown): Promise<Preflight> => ({
       checks: [
         {
@@ -178,6 +189,118 @@ describe("MachineJob", () => {
     expect(job.error).toBe("A job is already running.");
     await job.runFile();
     expect(job.error).toBe("");
+  });
+
+  describe("running a file", () => {
+    const picked = (preflight: Preflight): PickedFile => ({ name: "logo.nc", preflight });
+    const idle = {
+      id: "machineReady",
+      level: "pass",
+      title: "Machine idle",
+      detail: null,
+    } as const;
+    const bounds = {
+      id: "bounds",
+      level: "warn",
+      title: "Job leaves the bed",
+      detail: "The job goes up to 5 mm outside the 200 × 200 mm bed.",
+    } as const;
+    const profile = { name: "Phecda" } as MachineProfile;
+    const options = (alwaysShow = false) => ({ profile: () => profile, prefs: { alwaysShow } });
+
+    it("starts with no checklist when every check passes", async () => {
+      const { adapter } = fakeAdapter();
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
+
+      await job.runFile();
+
+      expect(adapter.pickFile).toHaveBeenCalledWith(profile);
+      expect(adapter.runFile).toHaveBeenCalledWith(profile, []);
+      expect(job.fileChecklist).toBeNull();
+      expect(job.error).toBe("");
+    });
+
+    it("shows the checklist when everything passes but it is always shown", async () => {
+      const { adapter } = fakeAdapter();
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options(true));
+
+      await job.runFile();
+
+      expect(job.fileChecklist?.name).toBe("sample-job.gc");
+      expect(adapter.runFile).not.toHaveBeenCalled();
+    });
+
+    it("shows the checklist on a warning, and starting acknowledges it", async () => {
+      const { adapter } = fakeAdapter();
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [idle, bounds] }));
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
+
+      await job.runFile();
+      expect(job.fileChecklist).toEqual({ name: "logo.nc", items: [idle, bounds] });
+      expect(adapter.runFile).not.toHaveBeenCalled();
+
+      expect(await job.startFile()).toBe(true);
+      expect(adapter.runFile).toHaveBeenCalledWith(profile, ["bounds"]);
+      expect(job.fileChecklist).toBeNull();
+    });
+
+    it("won't start while a check blocks", async () => {
+      const { adapter } = fakeAdapter();
+      const alarm = {
+        id: "machineReady",
+        level: "block",
+        title: "Machine in alarm",
+        detail: "Home or unlock it first.",
+      } as const;
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [alarm, bounds] }));
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
+
+      await job.runFile();
+      expect(await job.startFile()).toBe(false);
+
+      expect(adapter.runFile).not.toHaveBeenCalled();
+      expect(job.fileChecklist?.items[0]).toEqual(alarm);
+    });
+
+    it("leaves nothing running when cancelled", async () => {
+      const lifecycle = new Lifecycle();
+      const { adapter } = fakeAdapter();
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [idle, bounds] }));
+      const job = new MachineJob(adapter, lifecycle, undefined, options());
+      await job.start();
+
+      await job.runFile();
+      job.cancelFile();
+
+      expect(job.fileChecklist).toBeNull();
+      expect(await job.startFile()).toBe(false);
+      expect(adapter.runFile).not.toHaveBeenCalled();
+      expect(job.active).toBe(false);
+      expect(lifecycle.canClose).toBe(true);
+    });
+
+    it("does nothing when the dialog is cancelled, and says why a pick or start failed", async () => {
+      const { adapter } = fakeAdapter();
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
+
+      adapter.pickFile.mockResolvedValueOnce(null);
+      await job.runFile();
+      expect(adapter.runFile).not.toHaveBeenCalled();
+      expect(job.error).toBe("");
+
+      adapter.pickFile.mockRejectedValueOnce(new Error("A job is already running."));
+      await job.runFile();
+      expect(job.error).toBe("A job is already running.");
+
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [idle, bounds] }));
+      adapter.runFile.mockRejectedValueOnce(
+        new Error("logo.nc changed since it was checked. Run it again to check it."),
+      );
+      await job.runFile();
+      expect(await job.startFile()).toBe(false);
+      expect(job.error).toBe("logo.nc changed since it was checked. Run it again to check it.");
+      expect(job.fileChecklist).toBeNull();
+    });
   });
 
   it("says why in the browser preview", async () => {

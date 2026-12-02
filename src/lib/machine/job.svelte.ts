@@ -1,5 +1,6 @@
 import type { JobProgress } from "#lib/bindings/JobProgress.js";
 import type { JobState } from "#lib/bindings/JobState.js";
+import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
 import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
@@ -7,10 +8,33 @@ import { lifecycle as appLifecycle, type Lifecycle } from "#lib/desktop/lifecycl
 import { jobAdapter, type DocumentJob, type FrameRequest, type JobAdapter } from "./job-adapter.js";
 import { clampOverride } from "./overrides.js";
 import { machineConsole } from "./console.svelte.js";
+import {
+  acknowledgements,
+  blocked,
+  checklist,
+  checklistNeeded,
+  preflightPrefs,
+  type ChecklistItem,
+} from "./preflight.svelte.js";
+import { machineSettings } from "./settings.svelte.js";
 import { DesignRun, outcomeNote } from "./run.svelte.js";
 
 /** Why close and updates are refused while a job runs. */
 export const BUSY_REASON = "Running job";
+
+/** What running a file depends on besides the machine. */
+export interface FileRunOptions {
+  /** The active machine profile, or null for GRBL defaults. */
+  profile: () => MachineProfile | null;
+  /** Whether the checklist shows even when everything passes. */
+  prefs: { readonly alwaysShow: boolean };
+}
+
+/** A picked file waiting on its pre-run checklist. */
+export interface FileChecklist {
+  name: string;
+  items: ChecklistItem[];
+}
 
 function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -69,6 +93,13 @@ export class MachineJob {
   overrideTargets = $state.raw<Partial<Record<OverrideKind, number>>>({});
   /** The last failed command, until the next one. */
   error = $state("");
+  /**
+   * The picked file's pre-run checklist while it waits for the user to
+   * start or cancel it; null otherwise.
+   */
+  fileChecklist = $state.raw<FileChecklist | null>(null);
+  /** True while a picked file is being started. */
+  starting = $state(false);
 
   readonly #adapter: JobAdapter;
   readonly #lifecycle: Lifecycle;
@@ -77,12 +108,22 @@ export class MachineJob {
   #updates = 0;
 
   readonly #log: (note: string) => void;
+  readonly #files: FileRunOptions;
 
-  /** `log` records each finished design run's time against its estimate. */
-  constructor(adapter: JobAdapter, lifecycle: Lifecycle, log: (note: string) => void = () => {}) {
+  /**
+   * `log` records each finished design run's time against its estimate;
+   * `files` gives running a file its profile and checklist preferences.
+   */
+  constructor(
+    adapter: JobAdapter,
+    lifecycle: Lifecycle,
+    log: (note: string) => void = () => {},
+    files: FileRunOptions = { profile: () => null, prefs: { alwaysShow: false } },
+  ) {
     this.#adapter = adapter;
     this.#lifecycle = lifecycle;
     this.#log = log;
+    this.#files = files;
   }
 
   /** True from the start of a job until its last progress. */
@@ -114,9 +155,58 @@ export class MachineJob {
     };
   }
 
-  /** Asks for a file and streams it. */
+  /**
+   * Asks for a GCode file and runs its pre-run checks. Starts it straight
+   * away if they all pass (unless the checklist is always shown); otherwise
+   * holds them in `fileChecklist` for `startFile` or `cancelFile`.
+   */
   async runFile(): Promise<void> {
-    await this.#run(() => this.#adapter.runFile(), true);
+    this.error = "";
+    this.fileChecklist = null;
+    let picked;
+    try {
+      picked = await this.#adapter.pickFile(this.#files.profile());
+    } catch (cause) {
+      this.error = message(cause);
+      return;
+    }
+    if (!picked) return;
+    const items = checklist(picked.preflight, null);
+    if (checklistNeeded(items, this.#files.prefs.alwaysShow)) {
+      this.fileChecklist = { name: picked.name, items };
+      return;
+    }
+    await this.#startFile(items);
+  }
+
+  /**
+   * Starts the file in `fileChecklist`, acknowledging its warnings. Does
+   * nothing while a check blocks. Returns whether it started; `error` says
+   * why not. Refused or not, the checklist closes: the file is checked
+   * again when it is next picked.
+   */
+  async startFile(): Promise<boolean> {
+    const pending = this.fileChecklist;
+    if (!pending || blocked(pending.items) || this.starting) return false;
+    this.starting = true;
+    try {
+      return await this.#startFile(pending.items);
+    } finally {
+      this.starting = false;
+      this.fileChecklist = null;
+    }
+  }
+
+  /** Closes the file's checklist without starting it. */
+  cancelFile(): void {
+    if (!this.starting) this.fileChecklist = null;
+  }
+
+  #startFile(items: readonly ChecklistItem[]): Promise<boolean> {
+    return this.#run(
+      () => this.#adapter.runFile(this.#files.profile(), acknowledgements(items)),
+      true,
+    );
   }
 
   /**
@@ -227,6 +317,9 @@ export class MachineJob {
   }
 }
 
-export const machineJob = new MachineJob(jobAdapter, appLifecycle, (note) =>
-  machineConsole.note(note),
+export const machineJob = new MachineJob(
+  jobAdapter,
+  appLifecycle,
+  (note) => machineConsole.note(note),
+  { profile: () => machineSettings.profile, prefs: preflightPrefs },
 );
