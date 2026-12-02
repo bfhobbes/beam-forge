@@ -1,7 +1,7 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { machineSettings } from "./settings.svelte.js";
+  import { machineSettings, NOT_CONFIGURABLE } from "./settings.svelte.js";
 
   let confirming = $state(false);
   // Fixable only while the controller is connected and its settings are read.
@@ -25,13 +25,16 @@
       curve. Set $32 to 1 before running a job.
     </p>
     {#if connected}
+      {#if !machineSettings.configurable}
+        <p class="text-xs text-muted-foreground">{NOT_CONFIGURABLE}</p>
+      {/if}
       {#if confirming}
         <p class="text-xs font-medium">Write $32=1 to the controller?</p>
         <div class="flex gap-2">
           <Button
             size="sm"
             variant="destructive"
-            disabled={machineSettings.writing !== null}
+            disabled={machineSettings.writing !== null || !machineSettings.configurable}
             onclick={turnOn}
           >
             Write $32=1
@@ -39,7 +42,12 @@
           <Button size="sm" variant="outline" onclick={() => (confirming = false)}>Cancel</Button>
         </div>
       {:else}
-        <Button size="sm" variant="destructive" onclick={() => (confirming = true)}>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={!machineSettings.configurable}
+          onclick={() => (confirming = true)}
+        >
           Turn on laser mode…
         </Button>
       {/if}

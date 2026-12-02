@@ -201,6 +201,35 @@ describe("MachineControl homing", () => {
   });
 });
 
+describe("MachineControl settings gate", () => {
+  it("allows reading and writing settings only at Idle or Alarm with no job", () => {
+    const { machine, job, control } = setup();
+    expect(control.canConfigure).toBe(true);
+    machine.status = status({ name: "alarm" });
+    expect(control.canConfigure).toBe(true);
+    for (const state of [
+      { name: "run" },
+      { name: "hold", code: 0 },
+      { name: "hold", code: 1 },
+      { name: "jog" },
+      { name: "door", code: 0 },
+      { name: "home" },
+    ] satisfies MachineState[]) {
+      machine.status = status(state);
+      expect(control.canConfigure, state.name).toBe(false);
+    }
+    machine.status = null;
+    expect(control.canConfigure).toBe(false);
+
+    machine.status = status({ name: "idle" });
+    job.active = true;
+    expect(control.canConfigure).toBe(false);
+    job.active = false;
+    machine.connected = false;
+    expect(control.canConfigure).toBe(false);
+  });
+});
+
 describe("MachineControl commands", () => {
   it("sends commands with the active profile", async () => {
     const { adapter, settings, control } = setup();

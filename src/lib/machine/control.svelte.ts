@@ -161,6 +161,14 @@ export class MachineControl {
     return this.homingEnabled && this.#free && (this.#state === "idle" || this.#state === "alarm");
   }
 
+  /**
+   * GRBL reads (`$$`) and writes (`$n=`) settings only in Idle or Alarm; in a
+   * hold the line would sit unparsed until the app gave up on it.
+   */
+  get canConfigure(): boolean {
+    return this.#free && (this.#state === "idle" || this.#state === "alarm");
+  }
+
   get canUnlock(): boolean {
     return this.#free && this.#state === "alarm";
   }
