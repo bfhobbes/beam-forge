@@ -1,5 +1,6 @@
 //! Desktop shell: Tauri commands and plugins. Product logic lives in `bf-core`.
 
+mod art;
 mod files;
 mod gcode;
 mod import;
@@ -46,8 +47,15 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
         .manage(gcode::ExportPicker::default())
         .manage(project::ProjectFiles::default())
         .manage(presets::Presets::default())
+        .manage(art::Art::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            art::art_catalog,
+            art::art_item,
+            art::art_add,
+            art::art_save,
+            art::art_delete_item,
+            art::art_delete_library,
             import::import_pick,
             import::import_file,
             import::import_svg_text,
@@ -1565,6 +1573,89 @@ EOF
         let peach = &imported["library"]["presets"][count];
         assert_eq!(peach["material"], "Peach Board");
         assert_eq!(peach["settings"]["speed"], 300.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn art_lists_built_ins_and_adds_saves_and_deletes_user_items() {
+        use tauri::Manager;
+
+        let (app, window) = main_window();
+        let dir = std::env::temp_dir().join(format!("bf-ipc-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = app.state::<art::Art>();
+        state.use_dir(dir.join("art"));
+
+        let catalog = call(&window, "art_catalog", json!({})).unwrap();
+        assert_eq!(catalog["libraries"].as_array().unwrap().len(), 1);
+        assert_eq!(catalog["libraries"][0]["id"], "built-in");
+        assert_eq!(catalog["libraries"][0]["builtIn"], true);
+        let heart = call(
+            &window,
+            "art_item",
+            json!({ "library": "built-in", "id": "heart" }),
+        )
+        .unwrap();
+        assert_eq!(heart["category"], "Shapes");
+        let paths = heart["paths"].clone();
+        assert!(!paths.as_array().unwrap().is_empty());
+
+        // Add a file through the (stubbed) picker into a new library.
+        let svg = dir.join("Logos").join("badge.svg");
+        std::fs::create_dir_all(svg.parent().unwrap()).unwrap();
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" stroke="black" fill="none"/></svg>"#,
+        )
+        .unwrap();
+        state.pick(vec![svg]);
+        let added = call(
+            &window,
+            "art_add",
+            json!({ "target": { "kind": "new", "name": "Shop" }, "folder": false }),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(added["added"], 1);
+        assert_eq!(added["library"]["items"][0]["name"], "badge");
+        assert_eq!(added["library"]["items"][0]["category"], "Logos");
+        let library = added["library"]["id"].clone();
+
+        // Save paths (a selection) into it.
+        let saved = call(
+            &window,
+            "art_save",
+            json!({
+                "target": { "kind": "existing", "id": library },
+                "name": "Heart copy", "category": "Mine", "paths": paths
+            }),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(saved["library"]["items"].as_array().unwrap().len(), 2);
+        let item = saved["item"]["id"].clone();
+        let copy = call(
+            &window,
+            "art_item",
+            json!({ "library": library, "id": item }),
+        )
+        .unwrap();
+        assert_eq!(copy["paths"], paths);
+
+        let catalog = call(&window, "art_catalog", json!({})).unwrap();
+        assert_eq!(catalog["libraries"][1]["name"], "Shop");
+        let catalog = call(
+            &window,
+            "art_delete_item",
+            json!({ "library": library, "id": item }),
+        )
+        .unwrap();
+        assert_eq!(
+            catalog["libraries"][1]["items"].as_array().unwrap().len(),
+            1
+        );
+        let refused = call(&window, "art_delete_library", json!({ "id": "built-in" }));
+        assert!(refused.unwrap_err().as_str().unwrap().contains("built-in"));
+        let catalog = call(&window, "art_delete_library", json!({ "id": library })).unwrap();
+        assert_eq!(catalog["libraries"].as_array().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

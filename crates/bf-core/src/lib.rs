@@ -1,9 +1,10 @@
 //! Beam Forge product logic, independent of Tauri so it can be unit-tested
 //! without a window or a machine. Geometry, toolpath planning ([`plan`]),
 //! GCode generation ([`gcode`]), job time estimates ([`estimate`]), file import ([`import`]), the material
-//! library ([`presets`]), material test grids ([`material_test`]) and the
+//! library ([`presets`]), the art library ([`art`]), material test grids ([`material_test`]) and the
 //! machine driver ([`machine`]) live here.
 
+pub mod art;
 pub mod estimate;
 pub mod gcode;
 pub mod import;

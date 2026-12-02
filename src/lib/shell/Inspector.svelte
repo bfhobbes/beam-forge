@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import ArtPanel from "#lib/art/ArtPanel.svelte";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import LayersPanel from "./LayersPanel.svelte";
   import SelectionProperties from "./SelectionProperties.svelte";
@@ -17,6 +18,7 @@
       <Tabs.List class="w-full">
         <Tabs.Trigger value="properties">Properties</Tabs.Trigger>
         <Tabs.Trigger value="layers">Layers</Tabs.Trigger>
+        <Tabs.Trigger value="art">Art</Tabs.Trigger>
         <Tabs.Trigger value="machine">Machine</Tabs.Trigger>
       </Tabs.List>
     </div>
@@ -25,6 +27,9 @@
     </Tabs.Content>
     <Tabs.Content value="layers" class="min-h-0 overflow-auto p-3">
       <LayersPanel />
+    </Tabs.Content>
+    <Tabs.Content value="art" class="min-h-0 overflow-auto p-3">
+      <ArtPanel />
     </Tabs.Content>
     <Tabs.Content value="machine" class="min-h-0 overflow-auto p-3">
       {@render machine()}
