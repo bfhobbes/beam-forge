@@ -1532,6 +1532,7 @@ EOF
         assert_eq!(imported["library"], library);
         assert_eq!(imported["added"], 1);
         assert_eq!(imported["replaced"], count);
+        assert_eq!(imported["skipped"], json!([]));
         assert_eq!(
             call(&window, "presets_library", json!({ "profile": null })).unwrap(),
             library
@@ -1544,6 +1545,26 @@ EOF
         )
         .unwrap();
         assert_eq!(deleted, starters);
+
+        let clb = dir.join("Phecda.clb");
+        std::fs::write(
+            &clb,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnLibrary DisplayName="Phecda">
+    <Material name="Peach Board">
+        <Entry Thickness="3.0000" Desc="Cutting">
+            <CutSetting type="Cut"><maxPower Value="55"/><speed Value="5"/></CutSetting>
+        </Entry>
+    </Material>
+</LightBurnLibrary>"#,
+        )
+        .unwrap();
+        state.pick(clb);
+        let imported = call(&window, "presets_import", json!({ "profile": null })).unwrap();
+        assert_eq!(imported["added"], 1);
+        let peach = &imported["library"]["presets"][count];
+        assert_eq!(peach["material"], "Peach Board");
+        assert_eq!(peach["settings"]["speed"], 300.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -108,6 +108,9 @@
     if (!result) return;
     const plural = (count: number) => `${count} preset${count === 1 ? "" : "s"}`;
     notice = `Imported ${plural(result.added)} and replaced ${plural(result.replaced)}.`;
+    if (result.skipped.length > 0) {
+      notice += ` Skipped ${result.skipped.length}: ${result.skipped.join(" ")}`;
+    }
   }
 </script>
 
