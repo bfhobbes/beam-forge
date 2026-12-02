@@ -3,7 +3,7 @@ import type { MachineState } from "#lib/bindings/MachineState.js";
 import type { Position } from "#lib/bindings/Position.js";
 
 const HOLD = ["Hold · ready", "Hold · stopping"];
-const DOOR = ["Door · ready", "Door open", "Door · parking", "Door · restoring"];
+const DOOR = ["Door · ready", "Door open", "Door · stopping", "Door · restoring"];
 
 /** GRBL's machine state, as the status bar and Machine panel show it. */
 export function stateLabel(state: MachineState): string {

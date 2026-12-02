@@ -127,7 +127,8 @@ fn the_door_holds_a_job_until_closed_and_resumed() {
         inject(&mut sim, Fault::Door { open: true }),
         "[MSG:Check Door]\r\n"
     );
-    assert_eq!(sim.state(), MachineState::Door(1));
+    // Door:2 while the head decelerates, then Door:1.
+    assert_eq!(sim.state(), MachineState::Door(2));
     run(&mut sim, Duration::from_secs(1));
     assert!(send(&mut sim, b"?").starts_with("<Door:1|"));
     assert_eq!(sim.laser_power(), 0.0);
