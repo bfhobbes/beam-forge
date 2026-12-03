@@ -6,7 +6,7 @@
 // and `cargo build --release -p bf-simulator-egui --bin bf-simulator-egui
 // --example stream_job`. Then, from the repo root:
 //
-//   node simulator-egui/bench/measure.mjs [size|start|idle|frame|all] [tauri|egui|both]
+//   node simulator-egui/bench/measure.mjs [size|start|idle|frame|memory|all] [tauri|egui|both]
 //
 // start, idle and frame open windows. The Tauri app's start and frame
 // measurements drive its WebView2 over the Chrome DevTools protocol, so they
@@ -317,15 +317,119 @@ async function frame(app) {
   return `${result} (${streamed})`;
 }
 
+/** The process and its descendants (WebView2's or WebKitGTK's helpers included). */
+function processTree(pid, all, parentOf) {
+  const tree = new Set([pid]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of all) {
+      if (tree.has(parentOf(p)) && !tree.has(p.pid)) {
+        tree.add(p.pid);
+        grew = true;
+      }
+    }
+  }
+  return tree;
+}
+
+/**
+ * Memory of a process tree, in MB. Windows: private bytes (commit charge, what
+ * the processes themselves allocated) and working set (resident, counting
+ * shared DLL pages once per process, so the sum overstates). Linux: PSS
+ * (shared pages split between their users, so it sums fairly) and RSS.
+ */
+function memory(pid) {
+  const mb = (bytes) => bytes / 1024 / 1024;
+  if (windows) {
+    const script = `Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,PrivatePageCount,WorkingSetSize | ConvertTo-Json -Compress`;
+    const all = JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command", script])).map(
+      (p) => ({ ...p, pid: p.ProcessId }),
+    );
+    const tree = processTree(pid, all, (p) => p.ParentProcessId);
+    const mine = all.filter((p) => tree.has(p.pid));
+    return {
+      private: mb(mine.reduce((s, p) => s + Number(p.PrivatePageCount), 0)),
+      resident: mb(mine.reduce((s, p) => s + Number(p.WorkingSetSize), 0)),
+      processes: mine.length,
+      labels: ["private", "working set"],
+    };
+  }
+  const all = execFileSync("sh", ["-c", "cat /proc/[0-9]*/stat 2>/dev/null"], { encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => ({
+      pid: Number(line.split(" ")[0]),
+      ppid: Number(line.slice(line.lastIndexOf(")") + 2).split(" ")[1]),
+    }));
+  const tree = processTree(pid, all, (p) => p.ppid);
+  let pss = 0;
+  let rss = 0;
+  for (const id of tree) {
+    try {
+      const rollup = execFileSync("cat", [`/proc/${id}/smaps_rollup`], { encoding: "utf8" });
+      pss += Number(/^Pss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
+      rss += Number(/^Rss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
+    } catch {
+      // Exited meanwhile.
+    }
+  }
+  return { private: mb(pss), resident: mb(rss), processes: tree.size, labels: ["PSS", "RSS"] };
+}
+
+/**
+ * Memory after start-up, then after a 10k-segment job and after about 160k
+ * segments (both kept on screen), plus the CPU the tree used while each job
+ * streamed at Instant speed.
+ */
+async function memoryRun(app) {
+  const port = await freePort();
+  let page;
+  const { child } = launch(app, {
+    BF_SIM_PORT: port,
+    ...(app === "egui" ? { BF_SIM_SPEED: "instant" } : devtoolsEnv),
+  });
+  if (app === "tauri") {
+    page = await devtools();
+    await sleep(2000);
+    await page.evaluate(
+      `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Instant").click()`,
+    );
+  }
+  const show = (m) =>
+    `${m.labels[0]} ${m.private.toFixed(0)} MB, ${m.labels[1]} ${m.resident.toFixed(0)} MB (${m.processes} processes)`;
+  const results = [];
+  await sleep(10_000);
+  results.push(`idle ${show(memory(child.pid))}`);
+  for (const [label, lines] of [
+    ["10k segments", 620],
+    ["160k segments", 9380],
+  ]) {
+    const before = cpuSeconds(child.pid);
+    const started = Date.now();
+    stream(port, lines);
+    const wall = (Date.now() - started) / 1000;
+    const cpu = cpuSeconds(child.pid).seconds - before.seconds;
+    // Let the view take the last batches and draw them.
+    await sleep(3000 + lines);
+    results.push(
+      `${label} ${show(memory(child.pid))}; streaming ${wall.toFixed(1)} s at ${((cpu / wall) * 100).toFixed(0)}% of a core`,
+    );
+  }
+  page?.close();
+  stop(child);
+  return `\n  ${results.join("\n  ")}`;
+}
+
 const [what = "all", which = "both"] = process.argv.slice(2);
 const chosen = which === "both" ? ["tauri", "egui"] : [which];
-const kinds = what === "all" ? ["size", "start", "idle", "frame"] : [what];
-const run = { size, start, idle, frame };
+const kinds = what === "all" ? ["size", "start", "idle", "frame", "memory"] : [what];
+const run = { size, start, idle, frame, memory: memoryRun };
 for (const app of chosen) {
   if (!existsSync(apps[app]))
     throw new Error(`Build ${apps[app]} first (see the top of this file).`);
 }
-if (kinds.includes("frame") && !existsSync(streamJob)) throw new Error(`Build ${streamJob} first.`);
+if ((kinds.includes("frame") || kinds.includes("memory")) && !existsSync(streamJob))
+  throw new Error(`Build ${streamJob} first.`);
 for (const kind of kinds) {
   for (const app of chosen) {
     if (app === "tauri" && !windows && (kind === "start" || kind === "frame")) {

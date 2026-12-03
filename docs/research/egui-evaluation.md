@@ -95,6 +95,24 @@ node simulator-egui/bench/measure.mjs all both
 
 Re-run after the design kit, both apps in the same session (the machine ran faster for both than in the table, so compare these with each other): start to first frame 736 ms (Tauri) against 482 ms (egui, `wgpu`) and 277 ms (`glow`); frame time at 10,100 segments zooming 7.5 ms against 4.8 ms p50 (2.7 ms still); idle 13.9% against 2.7% of a core. The ratios are unchanged: the kit costs egui 0.5 MB and no measurable time.
 
+#### Memory and a second same-session run (Windows, 2026-12-03)
+
+`node simulator-egui/bench/measure.mjs all both`, then `memory` and `idle` for egui with `WGPU_BACKEND=dx12` and with `BF_SIM_RENDERER=glow`, then `frame both` with `BF_SIM_JOB_LINES=10000`. Memory is summed over the process tree: the Tauri simulator runs as 7 processes (the app and WebView2's browser, GPU, renderer and utility processes), egui as 1. **Private** is commit charge (what the processes allocated, including memory a graphics driver reserves); **working set** is resident memory, which counts shared DLL pages once per process and so overstates a multi-process app. Each memory run starts fresh, waits 10 s, then streams a 620-line job (about 10k segments) and 9,380 more lines (about 160k in all), at Instant speed, with everything kept on screen.
+
+| Measure                                  | Tauri + Svelte  | egui, wgpu Vulkan (default) | egui, wgpu DX12 | egui, glow (OpenGL) |
+| ---------------------------------------- | --------------- | --------------------------- | --------------- | ------------------- |
+| Start to first frame (median of 5)       | 764 ms          | 475 ms                      |                 |                     |
+| Idle CPU, 60 s                           | 14.3% of a core | 2.9%                        | 2.8%            | 2.9%                |
+| Frame, 10.1k segments, zooming (p50/p95) | 7.8 / 10.1 ms   | 4.8 / 5.4 ms (2.3 still)    |                 |                     |
+| Frame, 162.5k segments, zooming          | 134 / 142 ms    | 60 / 63 ms (23 still)       |                 |                     |
+| Memory idle: private / working set       | 344 / 417 MB    | 351 / 146 MB                | 344 / 186 MB    | 100 / 90 MB         |
+| Memory, 10k segments                     | 434 / 479 MB    | 360 / 153 MB                | 353 / 192 MB    | 135 / 115 MB        |
+| Memory, 160k segments                    | 395 / 519 MB    | 795 / 294 MB                | 592 / 395 MB    | 498 / 274 MB        |
+
+- Idle, egui on OpenGL needs about a quarter of the Tauri app's memory. On `wgpu` most of egui's 350 MB private is reserved by the graphics driver and never made resident (working set 146-186 MB).
+- With 160k segments egui's private memory grows past the Tauri app's (795 MB on Vulkan against 395 MB): the burn view keeps a CPU-side mesh of every segment (`burn_view.rs`) as well as the GPU buffers. The Svelte burn view bakes into a canvas bitmap instead, and its garbage collector gave memory back between the 10k and 160k samples. A bounded or GPU-only cache would be the fix if this mattered; it doesn't affect the main-app question beyond showing that egui leaves memory budgeting to us.
+- CPU while streaming isn't comparable: each job finished in 0.1-0.6 s, too short to sample reliably.
+
 #### What was hard in egui
 
 - **Text input**: single- and multi-line fields work (the scenario editor uses `code_editor`). Commit-on-blur needs a buffer per field and a `lost_focus` check, and the settings table must not reload while a field has focus or the poll overwrites what is being typed. No numeric input mode; validation is by hand. IME was not tried.
@@ -156,7 +174,7 @@ Built Beam Forge in release (`npx tauri build --no-bundle`), copied `beam-forge.
 On the laptop, from a checkout of this branch:
 
 1. Build as above (Tauri's Linux packages from `docs/desktop-updates.md#linux` are enough for eframe too).
-2. `node simulator-egui/bench/measure.mjs size both`, `idle both`, `start egui` and `frame egui`; then `BF_SIM_RENDERER=glow node simulator-egui/bench/measure.mjs start egui` and `frame egui` for OpenGL.
+2. `node simulator-egui/bench/measure.mjs size both`, `idle both`, `start egui` and `frame egui`; then `BF_SIM_RENDERER=glow node simulator-egui/bench/measure.mjs start egui` and `frame egui` for OpenGL. For memory, `memory egui` (both backends) works as is; `memory tauri` needs the Instant click done by hand on Linux, so start `target/release/bf-simulator`, click Instant, and read PSS from `/proc/<pid>/smaps_rollup` summed over the app and its `WebKitWebProcess`/`WebKitNetworkProcess` children before and after `target/release/examples/stream_job 127.0.0.1:23232` (620, then 9380 lines). Linux reports PSS (shared pages split fairly) and RSS.
 3. Tauri start and frame time by hand, as WebKitGTK has no DevTools protocol:
    - Start: `t=$(date +%s%3N); target/release/bf-simulator & xdotool search --sync --onlyvisible --name "Beam Forge Simulator" >/dev/null; echo $(( $(date +%s%3N) - t ))` five times. This is time to a mapped window, not to first paint; note it as such (and run the same for egui to compare like with like).
    - Frame: `npm run tauri -w simulator -- build --debug --no-bundle` (devtools on, production frontend), run `target/debug/bf-simulator`, click Instant, `target/release/examples/stream_job 127.0.0.1:23232`, open the inspector (right-click, Inspect Element) and paste the `tauriFrameScript` body from `measure.mjs` into its console.
@@ -169,5 +187,6 @@ On the laptop, from a checkout of this branch:
 | Start to first frame (or to mapped window)  | _todo_         | _todo_      | _todo_      |
 | Idle CPU                                    | _todo_         | _todo_      | _todo_      |
 | Frame time, ~10k segments, zooming (p50/95) | _todo_         | _todo_      | _todo_      |
+| Memory PSS: idle / 10k / 160k segments      | _todo_         | _todo_      | _todo_      |
 | Graphics backend that started               | WebKitGTK      | _todo_      | _todo_      |
 | Built-in simulator works with egui binary   | n/a            | _todo_      | _todo_      |
