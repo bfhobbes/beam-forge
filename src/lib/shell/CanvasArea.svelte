@@ -7,7 +7,6 @@
   import { MISSING_LAYER_COLOR } from "#lib/canvas/scene.js";
   import { viewPrefs } from "#lib/canvas/view-prefs.svelte.js";
   import { Toggle } from "#lib/components/ui/toggle/index.js";
-  import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import { editor } from "#lib/document/editor.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import type { Point } from "#lib/document/model.js";
@@ -26,7 +25,8 @@
   let {
     tool = $bindable("select"),
     cursor = $bindable(null),
-  }: { tool?: ToolId; cursor?: Point | null } = $props();
+    readonly = false,
+  }: { tool?: ToolId; cursor?: Point | null; readonly?: boolean } = $props();
 
   const drawing = $derived.by((): ToolpathDrawing | null => {
     const { timeline, progress } = preview;
@@ -84,18 +84,18 @@
   <div class="relative min-h-0 flex-1">
     <DesignCanvas
       bed={machineSettings.bed}
-      selecting={tool === "select" && !preview.shown}
-      drawing={preview.shown ? null : shapeTool(tool)}
+      selecting={tool === "select" && !preview.shown && !readonly}
+      drawing={preview.shown || readonly ? null : shapeTool(tool)}
       ondrawn={() => (tool = "select")}
       toolpath={drawing}
-      texting={tool === "text" && !preview.shown}
+      texting={tool === "text" && !preview.shown && !readonly}
       showFills={viewPrefs.showFills}
       snapping={viewPrefs.snapping}
       snapToGrid={viewPrefs.snapToGrid}
       bind:cursor
     />
     <div class="absolute top-7 right-2 flex gap-2">
-      {#if !preview.shown}
+      {#if !preview.shown && !readonly}
         <Toggle
           variant="outline"
           size="sm"
@@ -117,23 +117,10 @@
           Snap
         </Toggle>
       {/if}
-      <ToggleGroup.Root
-        type="single"
-        variant="outline"
-        size="sm"
-        class="bg-background"
-        aria-label="Canvas view"
-        bind:value={
-          () => (preview.shown ? "toolpath" : "design"),
-          (view) => view && preview.toggle(view === "toolpath")
-        }
-      >
-        <ToggleGroup.Item value="design" class="px-3">Design</ToggleGroup.Item>
-        <ToggleGroup.Item value="toolpath" class="px-3">Toolpath</ToggleGroup.Item>
-      </ToggleGroup.Root>
+      <!-- PROTOTYPE (#67): the Design/Toolpath toggle is replaced by the Prepare/Preview modes. -->
     </div>
   </div>
-  <div class:hidden={!preview.shown}>
+  <div class:hidden={!preview.shown || readonly}>
     <ToolpathBar />
   </div>
 </section>

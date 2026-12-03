@@ -38,6 +38,11 @@
   import { startJob } from "#lib/machine/job-actions.js";
   import { machineJob } from "#lib/machine/job.svelte.js";
   import { toolpathPreview } from "#lib/toolpath/preview.svelte.js";
+  // PROTOTYPE (#67): workspace modes.
+  import ModeBar from "#lib/prototype/ModeBar.svelte";
+  import PreviewPanel from "#lib/prototype/PreviewPanel.svelte";
+  import JobCard from "#lib/prototype/JobCard.svelte";
+  import { fakeJob, MODES, workspace } from "#lib/prototype/modes.svelte.js";
 
   // Canvas | inspector, as percentages of the window width.
   const layout = panelLayout("main", [76, 24]);
@@ -121,7 +126,7 @@
         enabled: () => machineSetup.available,
         hint: "Connect to a machine first",
         run: () => {
-          inspectorTab = "machine";
+          workspace.go("machine");
           void machineSetup.reopen();
         },
       },
@@ -148,16 +153,42 @@
     const status = connection.status;
     untrack(() => machineJob.follow(status));
   });
-  // ...and shows its progress on the canvas's toolpath view while it runs.
+  // PROTOTYPE (#67): the canvas shows the design in Prepare, the planned
+  // toolpath in Preview, and the running (simulated) job in Machine.
   $effect(() => {
-    const run = machineJob.run;
-    if (run && !run.done) {
-      const progress = { completed: run.completed, head: run.head };
-      untrack(() => toolpathPreview.follow(run.plan.toolpath, progress));
-    } else {
-      untrack(() => toolpathPreview.unfollow());
-    }
+    const mode = workspace.mode;
+    const toolpath = fakeJob.toolpath;
+    const completed = fakeJob.completed;
+    untrack(() => {
+      if (mode === "machine" && toolpath) {
+        toolpathPreview.follow(toolpath, { completed });
+      } else {
+        toolpathPreview.unfollow();
+        toolpathPreview.toggle(mode !== "prepare");
+      }
+    });
   });
+  onMount(() =>
+    actions.register(
+      ...MODES.map((mode) => ({
+        id: `mode.${mode.id}`,
+        title: `Go to ${mode.label}`,
+        group: "View",
+        keywords: ["mode", "workspace", mode.id],
+        shortcut: `Mod+${mode.key}`,
+        run: () => workspace.go(mode.id),
+      })),
+      {
+        id: "mode.preview-play",
+        title: "Play or pause the toolpath",
+        group: "View",
+        keywords: ["preview", "playback"],
+        shortcut: " ",
+        enabled: () => workspace.mode === "preview",
+        run: () => toolpathPreview.playPause(),
+      },
+    ),
+  );
 </script>
 
 <Tooltip.Provider delayDuration={400}>
@@ -166,23 +197,33 @@
     class="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
   >
     <TopBar project={project.name} />
+    <ModeBar project={project.name} />
     <div class="flex min-h-0 flex-1">
-      <ToolRail bind:tool />
+      {#if workspace.mode === "prepare"}<ToolRail bind:tool />{/if}
       <Resizable.PaneGroup direction="horizontal" onLayoutChange={layout.save}>
         <Resizable.Pane defaultSize={layout.sizes[0]} minSize={40}>
-          <CanvasArea bind:tool bind:cursor />
+          <div class="flex h-full flex-col">
+            <div class="min-h-0 flex-1">
+              <CanvasArea bind:tool bind:cursor readonly={workspace.mode !== "prepare"} />
+            </div>
+            {#if workspace.mode === "machine"}<JobCard />{/if}
+          </div>
         </Resizable.Pane>
         <Resizable.Handle />
         <Resizable.Pane defaultSize={layout.sizes[1]} minSize={16} maxSize={45}>
-          <Inspector bind:tab={inspectorTab}>
-            {#snippet machine()}
+          {#if workspace.mode === "prepare"}
+            <Inspector bind:tab={inspectorTab} />
+          {:else if workspace.mode === "preview"}
+            <PreviewPanel project={project.name} />
+          {:else}
+            <aside aria-label="Machine" class="h-full space-y-4 overflow-auto bg-background p-3">
               <ConnectionPanel />
               <SetupChecklist />
               <JobPanel />
               <JogPad />
               <MachineConsole />
-            {/snippet}
-          </Inspector>
+            </aside>
+          {/if}
         </Resizable.Pane>
       </Resizable.PaneGroup>
     </div>

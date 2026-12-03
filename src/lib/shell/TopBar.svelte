@@ -37,29 +37,7 @@
 
   <div class="ml-auto flex items-center gap-1">
     <UpdateManager />
-    <JobTimeEstimate />
-    {#each buttons as button (button.id)}
-      {@const action = registry.get(button.id)}
-      {@const enabled = action ? registry.enabled(action) : false}
-      <Tooltip.Root>
-        <!-- Disabled buttons get no pointer events, so the tooltip hangs off a wrapper. -->
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <span {...props}>
-              <Button
-                variant={button.variant}
-                size="sm"
-                disabled={!enabled}
-                onclick={() => registry.run(button.id)}
-              >
-                <button.icon />{button.label}
-              </Button>
-            </span>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content>{enabled ? action?.title : action?.hint}</Tooltip.Content>
-      </Tooltip.Root>
-    {/each}
+    <!-- PROTOTYPE (#67): estimate, Frame and Run moved to the mode bar. -->
     <Separator orientation="vertical" class="mx-1 my-auto h-5" />
     <AboutPopover />
   </div>
