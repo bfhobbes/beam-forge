@@ -32,7 +32,7 @@
   } from "./setup.svelte.js";
 
   /**
-   * "Set up this machine": a checklist at the top of the Machine tab. It
+   * "Set up this machine": a checklist at the top of Machine mode's panel. It
    * never blocks the panel: the jog pad, status and console stay usable
    * while a step is open.
    */

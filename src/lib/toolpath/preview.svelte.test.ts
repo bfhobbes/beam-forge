@@ -123,7 +123,6 @@ describe("toolpath preview", () => {
     const { store, requests } = preview(fixed(oneSecond("design")));
     const running = oneSecond("job");
     store.follow(running, { completed: 0, head: { x: 4, y: 0 } });
-    expect(store.shown).toBe(true);
     expect(store.toolpath).toBe(running);
     expect(store.progress?.head).toEqual({ x: 4, y: 0 });
 
@@ -133,21 +132,25 @@ describe("toolpath preview", () => {
     store.follow(running, { completed: 1 });
     expect(store.progress?.completed).toBe(1);
 
+    // Unfollowing keeps the job's path, whole, until the next plan.
     store.unfollow();
     expect(store.external).toBeNull();
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(store.toolpath).toBe(running);
+    expect(store.atEnd).toBe(true);
+    expect(requests).toHaveLength(0);
+    await store.refresh();
     expect(requests).toHaveLength(1);
     expect(store.toolpath?.plan.layers[0]!.layerId).toBe("design");
   });
 
-  it("hiding the view stops playback", async () => {
+  it("pausing stops playback where it is", async () => {
     const { store } = preview(fixed(oneSecond()));
     await store.refresh();
-    store.toggle(true);
     store.playPause();
-    store.toggle();
-    expect(store.shown).toBe(false);
+    store.tick(250);
+    store.pause();
+    store.tick(250);
     expect(store.playing).toBe(false);
+    expect(store.time).toBeCloseTo(0.25);
   });
 });

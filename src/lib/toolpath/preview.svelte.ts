@@ -38,11 +38,10 @@ function message(cause: unknown): string {
 
 /**
  * The toolpath view: the planned job (the same moves its GCode is written
- * from), a playback clock over it, and whether the canvas shows it.
+ * from) and a playback clock over it. Whether the canvas shows it, and when
+ * it is planned, is the workspace mode's call (`#lib/shell/workspace.svelte.js`).
  */
 export class ToolpathPreview {
-  /** The canvas shows the toolpath instead of the design. */
-  shown = $state(false);
   toolpath = $state.raw<Toolpath | null>(null);
   /** Why there is no toolpath (nothing to cut, the browser preview…). */
   problem = $state("");
@@ -88,11 +87,6 @@ export class ToolpathPreview {
     return this.time >= this.duration;
   }
 
-  toggle(shown = !this.shown): void {
-    this.shown = shown;
-    if (!shown) this.playing = false;
-  }
-
   /**
    * Shows a running job's toolpath, followed by its progress instead of the
    * playback clock, until `unfollow`. The design isn't re-planned meanwhile:
@@ -104,18 +98,19 @@ export class ToolpathPreview {
       this.toolpath = toolpath;
       this.problem = "";
       this.loading = false;
-      this.shown = true;
     }
     this.playing = false;
     this.external = progress;
   }
 
-  /** Back to playback, showing the whole path, and re-planned from the design. */
+  /**
+   * Back to playback, showing the whole path. The job's path stays until the
+   * next `refresh` re-plans the design.
+   */
   unfollow(): void {
     if (!this.external) return;
     this.external = null;
     this.time = this.duration;
-    if (this.shown) void this.refresh();
   }
 
   /** Re-plans the job. A newer refresh wins over an older one still in flight. */
@@ -150,6 +145,10 @@ export class ToolpathPreview {
     if (!this.timeline || this.duration <= 0) return;
     if (this.atEnd) this.time = 0;
     this.playing = true;
+  }
+
+  pause(): void {
+    this.playing = false;
   }
 
   /** Moves the playhead, pausing playback. */

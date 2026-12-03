@@ -19,21 +19,21 @@
   import { selection } from "#lib/document/selection.svelte.js";
   import CanvasArea from "#lib/shell/CanvasArea.svelte";
   import Inspector from "#lib/shell/Inspector.svelte";
+  import MachinePanel from "#lib/shell/MachinePanel.svelte";
+  import ModeBar from "#lib/shell/ModeBar.svelte";
+  import PreviewPanel from "#lib/shell/PreviewPanel.svelte";
   import StatusBar from "#lib/shell/StatusBar.svelte";
   import ToolRail from "#lib/shell/ToolRail.svelte";
   import TopBar from "#lib/shell/TopBar.svelte";
   import { panelLayout } from "#lib/shell/panel-layout.js";
-  import type { ToolId } from "#lib/shell/tools.js";
-  import ConnectionPanel from "#lib/machine/ConnectionPanel.svelte";
+  import { shellActions, type InspectorTab } from "#lib/shell/shell-actions.js";
+  import { toolActions, type ToolId } from "#lib/shell/tools.js";
+  import { workspace } from "#lib/shell/workspace.svelte.js";
   import { machine as connection } from "#lib/machine/connection.svelte.js";
   import { machineControl } from "#lib/machine/control.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
-  import MachineConsole from "#lib/machine/MachineConsole.svelte";
   import { startConsole } from "#lib/machine/console-actions.js";
   import { machineConsole } from "#lib/machine/console.svelte.js";
-  import JobPanel from "#lib/machine/JobPanel.svelte";
-  import JogPad from "#lib/machine/JogPad.svelte";
-  import SetupChecklist from "#lib/machine/SetupChecklist.svelte";
   import { machineSetup } from "#lib/machine/setup.svelte.js";
   import { startJob } from "#lib/machine/job-actions.js";
   import { machineJob } from "#lib/machine/job.svelte.js";
@@ -43,7 +43,7 @@
   // Canvas | inspector, as percentages of the window width.
   const layout = panelLayout("main", [76, 24]);
   let tool = $state<ToolId>("select");
-  let inspectorTab = $state("properties");
+  let inspectorTab = $state<InspectorTab>("properties");
   let cursor = $state<{ x: number; y: number } | null>(null);
   // Where the pointer last was over the canvas: "Paste" from the palette lands there.
   let lastCursor: { x: number; y: number } | null = null;
@@ -51,7 +51,7 @@
     if (cursor) lastCursor = cursor;
   });
 
-  // App-wide: the status bar follows the connection even when the Machine tab is closed.
+  // App-wide: the status bar follows the connection in every workspace mode.
   onMount(() => {
     const started = connection.start();
     // The machine profile too: it sets the bed size the editor uses.
@@ -71,66 +71,34 @@
   });
   onMount(() =>
     actions.register(
-      ...editActions(editor, selection, { pasteTarget: () => lastCursor }),
-      // The active machine profile's bed, as the canvas draws it.
-      ...arrangeActions(editor, selection, () => machineSettings.bed),
-      {
-        id: "art.show",
-        title: "Show the art library",
-        group: "Art",
-        keywords: ["clip art", "shapes", "icons", "arrows", "frames", "library", "symbols"],
-        run: () => (inspectorTab = "art"),
-      },
-      {
-        id: "art.add",
-        title: "Add art to the art library…",
-        group: "Art",
-        keywords: ["clip art", "import", "svg", "dxf", "folder", "library"],
-        enabled: () => artLibrary.available,
-        hint: "The art library needs the desktop app",
-        run: () => {
-          inspectorTab = "art";
-          artDialog.open("add");
+      ...workspace.actions(),
+      // Editing the design and picking a tool work in Prepare only.
+      ...workspace.prepareOnly([
+        ...editActions(editor, selection, { pasteTarget: () => lastCursor }),
+        // The active machine profile's bed, as the canvas draws it.
+        ...arrangeActions(editor, selection, () => machineSettings.bed),
+        ...toolActions((next) => (tool = next)),
+      ]),
+      ...shellActions({
+        workspace,
+        showTab: (tab) => (inspectorTab = tab),
+        art: {
+          get available() {
+            return artLibrary.available;
+          },
+          get canSaveSelection() {
+            return artLibrary.canSaveSelection;
+          },
+          openDialog: (mode) => artDialog.open(mode),
+          importLightBurn: () => void artLibrary.importLightBurn(),
         },
-      },
-      {
-        id: "art.import-lightburn",
-        title: "Import LightBurn art library…",
-        group: "Art",
-        keywords: ["lbart", "lightburn", "clip art", "library", "import"],
-        enabled: () => artLibrary.available,
-        hint: "The art library needs the desktop app",
-        run: () => {
-          inspectorTab = "art";
-          void artLibrary.importLightBurn();
+        setup: {
+          get available() {
+            return machineSetup.available;
+          },
+          reopen: () => void machineSetup.reopen(),
         },
-      },
-      {
-        id: "art.save-selection",
-        title: "Save selection to art library…",
-        group: "Art",
-        keywords: ["clip art", "logo", "keep", "reuse", "library"],
-        enabled: () => artLibrary.available && artLibrary.canSaveSelection,
-        hint: artLibrary.available
-          ? "Select something first"
-          : "The art library needs the desktop app",
-        run: () => {
-          inspectorTab = "art";
-          artDialog.open("save");
-        },
-      },
-      {
-        id: "machine.setup",
-        title: "Set up this machine…",
-        group: "Machine",
-        keywords: ["setup", "wizard", "checklist", "first run", "calibrate", "profile"],
-        enabled: () => machineSetup.available,
-        hint: "Connect to a machine first",
-        run: () => {
-          inspectorTab = "machine";
-          void machineSetup.reopen();
-        },
-      },
+      }),
     ),
   );
   // Offers the setup checklist the first time a machine without a profile connects.
@@ -172,23 +140,22 @@
     class="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
   >
     <TopBar project={project.name} />
+    <ModeBar />
     <div class="flex min-h-0 flex-1">
-      <ToolRail bind:tool />
+      {#if workspace.editing}<ToolRail bind:tool />{/if}
       <Resizable.PaneGroup direction="horizontal" onLayoutChange={layout.save}>
         <Resizable.Pane defaultSize={layout.sizes[0]} minSize={40}>
           <CanvasArea bind:tool bind:cursor />
         </Resizable.Pane>
         <Resizable.Handle />
         <Resizable.Pane defaultSize={layout.sizes[1]} minSize={16} maxSize={45}>
-          <Inspector bind:tab={inspectorTab}>
-            {#snippet machine()}
-              <ConnectionPanel />
-              <SetupChecklist />
-              <JobPanel />
-              <JogPad />
-              <MachineConsole />
-            {/snippet}
-          </Inspector>
+          {#if workspace.mode === "prepare"}
+            <Inspector bind:tab={inspectorTab} />
+          {:else if workspace.mode === "preview"}
+            <PreviewPanel />
+          {:else}
+            <MachinePanel />
+          {/if}
         </Resizable.Pane>
       </Resizable.PaneGroup>
     </div>

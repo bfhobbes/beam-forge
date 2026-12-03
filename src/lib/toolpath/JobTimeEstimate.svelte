@@ -6,10 +6,11 @@
   import { jobSetup } from "#lib/gcode/job-setup.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import { jobTime } from "./estimate.svelte.js";
+  import JobTimeLayers from "./JobTimeLayers.svelte";
   import { clock } from "./timeline.js";
 
   /**
-   * The design's estimated job time for the top bar, with each layer's time
+   * The design's estimated job time for the mode bar, with each layer's time
    * in its tooltip. Mount once per window: it re-estimates (debounced) when
    * the design, machine or placement changes.
    */
@@ -27,7 +28,6 @@
   });
 
   const estimate = $derived(jobTime.estimate);
-  const layerOf = (id: string) => editor.doc.layers.find((layer) => layer.id === id);
 </script>
 
 {#if estimate}
@@ -40,20 +40,7 @@
     </Tooltip.Trigger>
     <Tooltip.Content>
       <p class="font-medium">Estimated job time</p>
-      <ul class="mt-1 space-y-0.5 tabular-nums">
-        {#each estimate.layers as layer, index (index)}
-          {@const cut = layerOf(layer.layerId)}
-          <li class="flex items-center gap-2">
-            <span
-              class="size-2 shrink-0 rounded-full"
-              style:background-color={cut?.color ?? "currentColor"}
-              aria-hidden="true"
-            ></span>
-            <span class="flex-1 truncate">{cut?.name ?? layer.layerId}</span>
-            <span>{clock(layer.seconds)}</span>
-          </li>
-        {/each}
-      </ul>
+      <div class="mt-1"><JobTimeLayers {estimate} /></div>
       <p class="mt-1 opacity-80">From the machine profile's rates and accelerations</p>
     </Tooltip.Content>
   </Tooltip.Root>

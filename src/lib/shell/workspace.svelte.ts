@@ -1,0 +1,105 @@
+import type { Action } from "#lib/actions/registry.svelte.js";
+import { toolpathPreview } from "#lib/toolpath/preview.svelte.js";
+
+/**
+ * The window's workspace mode: design the job (Prepare), check its toolpath
+ * (Preview), or run the machine (Machine). Design: docs/research/workspace-modes.md.
+ */
+export type WorkspaceMode = "prepare" | "preview" | "machine";
+
+export const WORKSPACE_MODES: readonly { id: WorkspaceMode; label: string; title: string }[] = [
+  { id: "prepare", label: "Prepare", title: "Go to Prepare" },
+  { id: "preview", label: "Preview", title: "Go to Preview" },
+  { id: "machine", label: "Machine", title: "Go to Machine" },
+];
+
+/** Registry id for switching to a mode; its shortcut comes from the default keymap. */
+export const modeActionId = (mode: WorkspaceMode) => `mode.${mode}`;
+
+/** Shown on design-editing actions outside Prepare. */
+export const EDIT_IN_PREPARE = "Go to Prepare to edit the design";
+
+/** Actions that change the document but stay available in every mode. */
+const EVERY_MODE = new Set(["edit.undo", "edit.redo"]);
+
+const keywords: Record<WorkspaceMode, string[]> = {
+  prepare: ["design", "edit", "draw", "mode", "workspace"],
+  preview: ["preview", "toolpath", "simulate", "playback", "mode", "workspace"],
+  machine: ["machine", "connect", "jog", "job", "laser", "mode", "workspace"],
+};
+
+export interface WorkspaceDeps {
+  /** Whether the toolpath view is following a running job. */
+  followingJob: () => boolean;
+}
+
+/**
+ * The mode store. Per window, starts in Prepare, not persisted. What each
+ * mode shows and allows is decided here so it is testable without a window.
+ */
+export class Workspace {
+  mode = $state<WorkspaceMode>("prepare");
+  readonly #deps: WorkspaceDeps;
+
+  constructor(deps: WorkspaceDeps) {
+    this.#deps = deps;
+  }
+
+  show(mode: WorkspaceMode): void {
+    this.mode = mode;
+  }
+
+  /**
+   * The design takes selection, drawing and edits, and the tool rail and
+   * Fills / Snap toggles show: Prepare only.
+   */
+  get editing(): boolean {
+    return this.mode === "prepare";
+  }
+
+  /** The canvas draws the toolpath: Preview's plan, or in Machine a running job's. */
+  get showsToolpath(): boolean {
+    return this.mode === "preview" || (this.mode === "machine" && this.#deps.followingJob());
+  }
+
+  /** The design's toolpath is (re-)planned: only Preview shows the plan. */
+  get plansToolpath(): boolean {
+    return this.mode === "preview";
+  }
+
+  /** The planned toolpath can be played back: Preview, not following a job. */
+  get playsToolpath(): boolean {
+    return this.mode === "preview" && !this.#deps.followingJob();
+  }
+
+  /** "Go to Prepare" / "Go to Preview" / "Go to Machine". */
+  actions(): Action[] {
+    return WORKSPACE_MODES.map((mode) => ({
+      id: modeActionId(mode.id),
+      title: mode.title,
+      group: "View",
+      keywords: keywords[mode.id],
+      run: () => this.show(mode.id),
+    }));
+  }
+
+  /**
+   * Disables actions that edit the design or pick a tool outside Prepare,
+   * with a hint saying where to go. Undo and redo stay available.
+   */
+  prepareOnly(actions: Action[]): Action[] {
+    return actions.map((action) => {
+      if (EVERY_MODE.has(action.id)) return action;
+      const { enabled, hint } = action;
+      return {
+        ...action,
+        enabled: () => this.editing && (enabled?.() ?? true),
+        hint: () =>
+          !this.editing ? EDIT_IN_PREPARE : typeof hint === "function" ? hint() : (hint ?? ""),
+      };
+    });
+  }
+}
+
+/** This window's workspace. */
+export const workspace = new Workspace({ followingJob: () => toolpathPreview.external !== null });

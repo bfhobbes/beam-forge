@@ -20,8 +20,8 @@ export interface Action {
   keywords?: string[];
   /** Read reactively, so it may depend on `$state`. Defaults to always enabled. */
   enabled?: () => boolean;
-  /** Why the action is unavailable, shown while it is disabled. */
-  hint?: string;
+  /** Why the action is unavailable, shown while it is disabled. Read with `hint()`. */
+  hint?: string | (() => string);
   /** Fire the shortcut even from a text field (the palette's own toggle, say). */
   whileTyping?: boolean;
   run: () => void;
@@ -105,6 +105,11 @@ export class ActionRegistry {
 
   enabled(action: Action): boolean {
     return action.enabled?.() ?? true;
+  }
+
+  /** Why the action is unavailable, if it says. */
+  hint(action: Action): string | undefined {
+    return typeof action.hint === "function" ? action.hint() : action.hint;
   }
 
   /** Run an action if it exists and is enabled; true if it ran. */

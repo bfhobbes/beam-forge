@@ -7,7 +7,6 @@
   import { MISSING_LAYER_COLOR } from "#lib/canvas/scene.js";
   import { viewPrefs } from "#lib/canvas/view-prefs.svelte.js";
   import { Toggle } from "#lib/components/ui/toggle/index.js";
-  import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import { editor } from "#lib/document/editor.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import type { Point } from "#lib/document/model.js";
@@ -17,11 +16,14 @@
   import { fontList } from "#lib/text/fonts.svelte.js";
   import { textEditing } from "#lib/text/text-editing.svelte.js";
   import { shapeTool, type ToolId } from "./tools.js";
+  import { workspace } from "./workspace.svelte.js";
 
   /**
-   * The canvas region: the design, or its toolpath with the playback bar
-   * docked below. `cursor` is the pointer's position on the bed in mm.
-   * After a drawing tool finishes a shape, `tool` goes back to select.
+   * The canvas region, mounted in every workspace mode so zoom and pan
+   * survive switching. Prepare edits the design; Preview shows its toolpath
+   * with the playback bar docked below; Machine shows the design read-only,
+   * or the running job's toolpath. `cursor` is the pointer's position on the
+   * bed in mm. After a drawing tool finishes a shape, `tool` goes back to select.
    */
   let {
     tool = $bindable("select"),
@@ -30,7 +32,7 @@
 
   const drawing = $derived.by((): ToolpathDrawing | null => {
     const { timeline, progress } = preview;
-    if (!preview.shown || !timeline || !progress) return null;
+    if (!workspace.showsToolpath || !timeline || !progress) return null;
     const colors = timeline.layers.map(
       (layer) =>
         editor.doc.layers.find((candidate) => candidate.id === layer.layerId)?.color ??
@@ -47,9 +49,9 @@
       .then(() => textEditing.useInstalledFamily(fontList.families.map((family) => family.name)));
   });
 
-  // Leaving the text tool or the design view ends typing; double-click editing is select-tool work.
+  // Leaving the text tool or Prepare ends typing; double-click editing is select-tool work.
   $effect(() => {
-    if (preview.shown || (tool !== "text" && tool !== "select"))
+    if (!workspace.editing || (tool !== "text" && tool !== "select"))
       untrack(() => textEditing.finish());
   });
 
@@ -84,18 +86,20 @@
   <div class="relative min-h-0 flex-1">
     <DesignCanvas
       bed={machineSettings.bed}
-      selecting={tool === "select" && !preview.shown}
-      drawing={preview.shown ? null : shapeTool(tool)}
+      editing={workspace.editing}
+      selecting={tool === "select" && workspace.editing}
+      drawing={workspace.editing ? shapeTool(tool) : null}
       ondrawn={() => (tool = "select")}
       toolpath={drawing}
-      texting={tool === "text" && !preview.shown}
+      texting={tool === "text" && workspace.editing}
+      onspacetap={() => actions.run("view.toolpath-play")}
       showFills={viewPrefs.showFills}
       snapping={viewPrefs.snapping}
       snapToGrid={viewPrefs.snapToGrid}
       bind:cursor
     />
-    <div class="absolute top-7 right-2 flex gap-2">
-      {#if !preview.shown}
+    {#if workspace.editing}
+      <div class="absolute top-7 right-2 flex gap-2">
         <Toggle
           variant="outline"
           size="sm"
@@ -116,24 +120,10 @@
           <Magnet />
           Snap
         </Toggle>
-      {/if}
-      <ToggleGroup.Root
-        type="single"
-        variant="outline"
-        size="sm"
-        class="bg-background"
-        aria-label="Canvas view"
-        bind:value={
-          () => (preview.shown ? "toolpath" : "design"),
-          (view) => view && preview.toggle(view === "toolpath")
-        }
-      >
-        <ToggleGroup.Item value="design" class="px-3">Design</ToggleGroup.Item>
-        <ToggleGroup.Item value="toolpath" class="px-3">Toolpath</ToggleGroup.Item>
-      </ToggleGroup.Root>
-    </div>
+      </div>
+    {/if}
   </div>
-  <div class:hidden={!preview.shown}>
+  <div class:hidden={!workspace.showsToolpath}>
     <ToolpathBar />
   </div>
 </section>
