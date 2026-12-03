@@ -4,6 +4,7 @@ import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
 import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
+import type { FrameShape } from "#lib/bindings/gcode/FrameShape.js";
 import { lifecycle as appLifecycle, type Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
 import { jobAdapter, type DocumentJob, type FrameRequest, type JobAdapter } from "./job-adapter.js";
 import { clampOverride } from "./overrides.js";
@@ -14,6 +15,7 @@ import {
   checklist,
   checklistNeeded,
   preflightPrefs,
+  withFraming,
   type ChecklistItem,
 } from "./preflight.svelte.js";
 import { machineSettings } from "./settings.svelte.js";
@@ -26,14 +28,21 @@ export const BUSY_REASON = "Running job";
 export interface FileRunOptions {
   /** The active machine profile, or null for GRBL defaults. */
   profile: () => MachineProfile | null;
-  /** Whether the checklist shows even when everything passes. */
-  prefs: { readonly alwaysShow: boolean };
+  /**
+   * Whether the checklist shows even when everything passes, and whether it
+   * asks if the file was framed.
+   */
+  prefs: { readonly alwaysShow: boolean; readonly askFramed: boolean };
 }
 
 /** A picked file waiting on its pre-run checklist. */
 export interface FileChecklist {
   name: string;
   items: ChecklistItem[];
+  /** Why the file can't be framed (e.g. it uses G92), or null if it can. */
+  frameRefusal: string | null;
+  /** Framed since it was picked. */
+  framed: boolean;
 }
 
 function message(cause: unknown): string {
@@ -100,6 +109,8 @@ export class MachineJob {
   fileChecklist = $state.raw<FileChecklist | null>(null);
   /** True while a picked file is being started. */
   starting = $state(false);
+  /** True while the picked file's frame is being started. */
+  framing = $state(false);
 
   readonly #adapter: JobAdapter;
   readonly #lifecycle: Lifecycle;
@@ -118,7 +129,10 @@ export class MachineJob {
     adapter: JobAdapter,
     lifecycle: Lifecycle,
     log: (note: string) => void = () => {},
-    files: FileRunOptions = { profile: () => null, prefs: { alwaysShow: false } },
+    files: FileRunOptions = {
+      profile: () => null,
+      prefs: { alwaysShow: false, askFramed: false },
+    },
   ) {
     this.#adapter = adapter;
     this.#lifecycle = lifecycle;
@@ -171,9 +185,14 @@ export class MachineJob {
       return;
     }
     if (!picked) return;
-    const items = checklist(picked.preflight, null);
+    const items = checklist(picked.preflight, this.#files.prefs.askFramed ? false : null);
     if (checklistNeeded(items, this.#files.prefs.alwaysShow)) {
-      this.fileChecklist = { name: picked.name, items };
+      this.fileChecklist = {
+        name: picked.name,
+        items,
+        frameRefusal: picked.frameRefusal,
+        framed: false,
+      };
       return;
     }
     await this.#startFile(items);
@@ -199,7 +218,42 @@ export class MachineJob {
 
   /** Closes the file's checklist without starting it. */
   cancelFile(): void {
-    if (!this.starting) this.fileChecklist = null;
+    if (!this.starting && !this.framing) this.fileChecklist = null;
+  }
+
+  /** The file in `fileChecklist` can be framed now: it has known bounds and nothing else runs. */
+  get canFrameFile(): boolean {
+    const pending = this.fileChecklist;
+    return (
+      pending !== null &&
+      pending.frameRefusal === null &&
+      !this.active &&
+      !this.starting &&
+      !this.framing
+    );
+  }
+
+  /**
+   * Traces the file in `fileChecklist` as `shape`, around the head if the
+   * file starts wherever the head is, and marks it framed. Returns whether
+   * the frame started; `error` says why not.
+   */
+  async frameFile(shape: FrameShape): Promise<boolean> {
+    const pending = this.fileChecklist;
+    if (!pending || !this.canFrameFile) return false;
+    this.framing = true;
+    try {
+      const framed = await this.#run(
+        () => this.#adapter.frameFile(this.#files.profile(), shape),
+        true,
+      );
+      if (framed && this.fileChecklist === pending) {
+        this.fileChecklist = { ...pending, items: withFraming(pending.items, true), framed: true };
+      }
+      return framed;
+    } finally {
+      this.framing = false;
+    }
   }
 
   #startFile(items: readonly ChecklistItem[]): Promise<boolean> {
