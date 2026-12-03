@@ -76,6 +76,30 @@ export function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+const CONTROL_ROLES = new Set([
+  "button",
+  "checkbox",
+  "link",
+  "menuitem",
+  "option",
+  "radio",
+  "slider",
+  "switch",
+  "tab",
+]);
+
+/**
+ * Whether the key press lands on a control that Space or Enter operates (a
+ * button, link, tab...) or a text field, so a global key must leave it be.
+ */
+export function onControl(target: EventTarget | null): boolean {
+  if (isTyping(target)) return true;
+  if (!target || typeof target !== "object" || !("tagName" in target)) return false;
+  const element = target as { tagName: string; getAttribute?: (name: string) => string | null };
+  if (["BUTTON", "A", "SUMMARY"].includes(element.tagName)) return true;
+  return CONTROL_ROLES.has(element.getAttribute?.("role") ?? "");
+}
+
 /** Whether this browser runs on macOS, where `Mod` means Cmd. */
 export function onMac(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);

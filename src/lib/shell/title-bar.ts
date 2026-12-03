@@ -48,7 +48,7 @@ export function fileMenu(registry: ActionRegistry): MenuEntry[] {
         label,
         shortcut: action.shortcut,
         enabled,
-        detail: enabled ? undefined : action.hint,
+        detail: enabled ? undefined : registry.hint(action),
         run: () => void registry.run(id),
       },
     ];
@@ -88,7 +88,7 @@ export function actionButton(registry: ActionRegistry, id: string, fallback: str
   const shortcut = action?.shortcut ? ` (${shortcutText(action.shortcut, registry.mac)})` : "";
   return {
     enabled,
-    tooltip: enabled ? `${title}${shortcut}` : (action?.hint ?? title),
+    tooltip: enabled ? `${title}${shortcut}` : ((action && registry.hint(action)) ?? title),
     run: () => void registry.run(id),
   };
 }

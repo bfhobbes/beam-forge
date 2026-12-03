@@ -55,8 +55,8 @@ export function registerConsoleActions(
 }
 
 /**
- * Starts the app-wide console: it records output even while the Machine tab
- * is closed. Returns the cleanup.
+ * Starts the app-wide console: it records output outside Machine mode
+ * too. Returns the cleanup.
  */
 export function startConsole(machineConsole: MachineConsole, connected: () => boolean): () => void {
   const unregister = registerConsoleActions(machineConsole, connected);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Crosshair, Play, Plus, Redo2, Save, Undo2 } from "@lucide/svelte";
+  import { ChevronDown, Plus, Redo2, Save, Undo2 } from "@lucide/svelte";
   import { actions as registry } from "#lib/actions/registry.svelte.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -10,7 +10,6 @@
   import { lifecycle } from "#lib/desktop/lifecycle.svelte.js";
   import { desktop } from "#lib/desktop/platform.js";
   import { asset } from "$app/paths";
-  import JobTimeEstimate from "#lib/toolpath/JobTimeEstimate.svelte";
   import AboutPopover from "./AboutPopover.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { actionButton, fileMenu, projectTab, recentMenu, shortcutText } from "./title-bar.js";
@@ -40,13 +39,6 @@
     { id: "edit.redo", label: "Redo", icon: Redo2, ...actionButton(registry, "edit.redo", "Redo") },
   ]);
   const newProject = $derived(actionButton(registry, "file.new", "New project"));
-
-  // Both actions are registered by JobSetupDialog: `machine.frame` frames the
-  // job, `machine.run` opens the job dialog.
-  const buttons = [
-    { id: "machine.frame", label: "Frame", icon: Crosshair, variant: "outline" },
-    { id: "machine.run", label: "Run", icon: Play, variant: "default" },
-  ] as const;
 </script>
 
 <header
@@ -157,29 +149,6 @@
 
   <div class="ml-auto flex h-full items-center gap-1 pl-4">
     <UpdateManager />
-    <JobTimeEstimate />
-    {#each buttons as button (button.id)}
-      {@const action = registry.get(button.id)}
-      {@const enabled = action ? registry.enabled(action) : false}
-      <Tooltip.Root>
-        <!-- Disabled buttons get no pointer events, so the tooltip hangs off a wrapper. -->
-        <Tooltip.Trigger>
-          {#snippet child({ props })}
-            <span {...props} data-tauri-drag-region="false">
-              <Button
-                variant={button.variant}
-                size="sm"
-                disabled={!enabled}
-                onclick={() => registry.run(button.id)}
-              >
-                <button.icon />{button.label}
-              </Button>
-            </span>
-          {/snippet}
-        </Tooltip.Trigger>
-        <Tooltip.Content>{enabled ? action?.title : action?.hint}</Tooltip.Content>
-      </Tooltip.Root>
-    {/each}
     <Separator orientation="vertical" class="mx-1 my-auto h-5" />
     <AboutPopover />
     {#if desktop}<WindowControls />{:else}<span class="w-1.5"></span>{/if}

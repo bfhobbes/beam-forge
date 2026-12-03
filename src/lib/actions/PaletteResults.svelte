@@ -28,6 +28,7 @@
     <Command.Group {heading}>
       {#each list as action (action.id)}
         {@const enabled = actions.enabled(action)}
+        {@const hint = enabled ? undefined : actions.hint(action)}
         <Command.Item
           value={`${heading}:${action.id}`}
           disabled={!enabled}
@@ -37,8 +38,8 @@
           {#if heading === "Recent" || heading === "Results"}
             <span class="text-xs text-muted-foreground">{action.group}</span>
           {/if}
-          {#if !enabled && action.hint}
-            <span class="truncate text-xs text-muted-foreground">· {action.hint}</span>
+          {#if hint}
+            <span class="truncate text-xs text-muted-foreground">· {hint}</span>
           {/if}
           {#if action.shortcut}
             <ShortcutKeys shortcut={action.shortcut} class="ml-auto" />
