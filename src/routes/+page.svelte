@@ -37,6 +37,7 @@
   import { machineSetup } from "#lib/machine/setup.svelte.js";
   import { startJob } from "#lib/machine/job-actions.js";
   import { machineJob } from "#lib/machine/job.svelte.js";
+  import { keepAwake } from "#lib/machine/keep-awake.svelte.js";
   import { toolpathPreview } from "#lib/toolpath/preview.svelte.js";
 
   // Canvas | inspector, as percentages of the window width.
@@ -63,6 +64,11 @@
   onMount(() => startConsole(machineConsole, () => connection.connected));
   // A running job holds the app busy, so it is followed app-wide too.
   onMount(() => startJob(machineJob, () => connection.connected));
+  // Sent at startup so the backend holds the lock (or not) for any job.
+  onMount(() => {
+    const started = keepAwake.start();
+    return () => void started.then((stop) => stop());
+  });
   onMount(() =>
     actions.register(
       ...editActions(editor, selection, { pasteTarget: () => lastCursor }),

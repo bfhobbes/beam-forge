@@ -6,6 +6,7 @@
   import { machine } from "./connection.svelte.js";
   import { machineSettings } from "./settings.svelte.js";
   import { formatElapsed, jobStateLabel, machineJob as job } from "./job.svelte.js";
+  import { keepAwake } from "./keep-awake.svelte.js";
   import OverrideSliders from "./OverrideSliders.svelte";
   import { estimateError, formatError } from "./run.svelte.js";
   import { testGrid } from "#lib/test-grid/generator.svelte.js";
@@ -183,6 +184,16 @@
   {#if job.error}
     <p role="alert" class="text-sm text-destructive">{job.error}</p>
   {/if}
+
+  <label class="flex items-center gap-2 text-xs text-muted-foreground">
+    <input
+      type="checkbox"
+      class="size-3.5 accent-primary"
+      checked={keepAwake.enabled}
+      onchange={(event) => void keepAwake.set(event.currentTarget.checked)}
+    />
+    Keep this computer awake while a job runs
+  </label>
 
   {#if !job.active && testGrid.available}
     {#if hasGrid}
