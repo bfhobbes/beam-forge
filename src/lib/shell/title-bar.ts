@@ -93,8 +93,11 @@ export function actionButton(registry: ActionRegistry, id: string, fallback: str
   };
 }
 
-/** The project tab: its name, whether it has unsaved changes, and its path tooltip. */
-export function projectTab(
+/**
+ * The document title centred in the title bar: the project name, whether it
+ * has unsaved changes, and its full path for the tooltip.
+ */
+export function documentTitle(
   project: { name: string; path: string | null },
   dirty: boolean,
 ): { name: string; dirty: boolean; tooltip: string } {

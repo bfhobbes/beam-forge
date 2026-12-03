@@ -7,7 +7,7 @@ import { editActions } from "#lib/document/edit-actions.js";
 import { DocumentEditor } from "#lib/document/editor.svelte.js";
 import { Selection } from "#lib/document/selection.svelte.js";
 import { IDENTITY } from "#lib/document/transform.js";
-import { actionButton, fileMenu, projectTab, recentMenu, shortcutText } from "./title-bar.js";
+import { actionButton, fileMenu, documentTitle, recentMenu, shortcutText } from "./title-bar.js";
 
 const registry = (mac = false) => new ActionRegistry({ mac, storage: null });
 
@@ -154,14 +154,14 @@ describe("Undo and Redo buttons", () => {
   });
 });
 
-describe("project tab", () => {
+describe("document title", () => {
   it("shows the name, the unsaved state and the path", () => {
-    expect(projectTab({ name: "Coaster", path: "C:/work/coaster.bfp" }, true)).toEqual({
+    expect(documentTitle({ name: "Coaster", path: "C:/work/coaster.bfp" }, true)).toEqual({
       name: "Coaster",
       dirty: true,
       tooltip: "C:/work/coaster.bfp",
     });
-    expect(projectTab({ name: "Untitled", path: null }, false)).toEqual({
+    expect(documentTitle({ name: "Untitled", path: null }, false)).toEqual({
       name: "Untitled",
       dirty: false,
       tooltip: "Not saved yet",
