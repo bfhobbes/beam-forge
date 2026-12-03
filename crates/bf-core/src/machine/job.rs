@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Accessories, MachineState};
+use crate::project::Point;
 
 /// How long a stop waits for the feed hold to bring the head to rest before
 /// it resets anyway.
@@ -27,6 +28,19 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The lines of a job, read lazily so a large file never sits in memory.
 pub type JobLines = Box<dyn Iterator<Item = io::Result<String>> + Send>;
 
+/// The note a finished job's progress carries when it couldn't park
+/// because the machine hasn't been homed on this connection.
+pub const PARK_NOT_HOMED: &str = "Didn't move to the park position: home the machine first.";
+
+/// Where to move the head once a job finishes, out of the way of the work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Park {
+    /// In machine coordinates (mm), which only mean something once homed.
+    pub position: Point,
+    /// mm/min.
+    pub feed: f64,
+}
+
 /// A GCode job to stream.
 pub struct Job {
     /// Shown in the UI, e.g. the file name.
@@ -34,6 +48,9 @@ pub struct Job {
     pub lines: JobLines,
     /// Command lines in the job (see [`job_line`]), if known.
     pub total: Option<u32>,
+    /// Where the head goes once the job finishes normally; `None` leaves it
+    /// where the job ended. A stopped or failed job never moves.
+    pub park: Option<Park>,
 }
 
 impl Job {
@@ -49,7 +66,15 @@ impl Job {
             name: name.into(),
             total: u32::try_from(total).ok(),
             lines: Box::new(lines.into_iter().map(Ok)),
+            park: None,
         }
+    }
+
+    /// The job, parking at `park` once it finishes.
+    #[must_use]
+    pub fn parked(mut self, park: Option<Park>) -> Job {
+        self.park = park;
+        self
     }
 
     /// Streams the file at `path`. It is read twice: once now to count its
@@ -69,6 +94,7 @@ impl Job {
             name,
             total: Some(total),
             lines: Box::new(BufReader::new(File::open(path)?).lines()),
+            park: None,
         })
     }
 }
@@ -78,6 +104,7 @@ impl fmt::Debug for Job {
         f.debug_struct("Job")
             .field("name", &self.name)
             .field("total", &self.total)
+            .field("park", &self.park)
             .finish_non_exhaustive()
     }
 }
@@ -152,6 +179,11 @@ pub struct JobProgress {
     pub acknowledged: u32,
     pub total: Option<u32>,
     pub elapsed_ms: u32,
+    /// Something the user should know about how the job ended, such as why
+    /// the head didn't move to the park position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
 }
 
 /// Why a job couldn't start.
@@ -281,6 +313,9 @@ pub(super) struct ActiveJob {
     phase: Phase,
     /// Set when the state changes, so the change is reported at once.
     changed: bool,
+    /// Where to park once finished, until the owner thread takes it.
+    park: Option<Park>,
+    note: Option<String>,
 }
 
 impl ActiveJob {
@@ -301,7 +336,26 @@ impl ActiveJob {
             spindle_stopped: false,
             phase: Phase::Running,
             changed: true,
+            park: job.park,
+            note: None,
         }
+    }
+
+    /// Where to park, once the job has finished normally: taken, so it is
+    /// returned once. `None` while it runs, and always after a stop, a
+    /// failure or an alarm.
+    pub fn take_park(&mut self) -> Option<Park> {
+        if self.phase == Phase::Done(JobState::Finished) {
+            self.park.take()
+        } else {
+            None
+        }
+    }
+
+    /// Adds a note to the job's progress, reported with its next one.
+    pub fn set_note(&mut self, note: impl Into<String>) {
+        self.note = Some(note.into());
+        self.changed = true;
     }
 
     pub fn is_done(&self) -> bool {
@@ -571,6 +625,7 @@ impl ActiveJob {
             acknowledged: self.acknowledged,
             total: self.total,
             elapsed_ms: u32::try_from(elapsed).unwrap_or(u32::MAX),
+            note: self.note.clone(),
         };
         (progress, std::mem::take(&mut self.changed))
     }
@@ -661,6 +716,7 @@ mod tests {
             acknowledged: 2,
             total: Some(5),
             elapsed_ms: 1200,
+            note: None,
         };
         assert_eq!(
             serde_json::to_value(&progress).unwrap(),

@@ -8,4 +8,9 @@ export type JobProgress = { name: string, state: JobState,
 /**
  * Command lines the controller has acknowledged.
  */
-acknowledged: number, total: number | null, elapsedMs: number, };
+acknowledged: number, total: number | null, elapsedMs: number, 
+/**
+ * Something the user should know about how the job ended, such as why
+ * the head didn't move to the park position.
+ */
+note?: string, };

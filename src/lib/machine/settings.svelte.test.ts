@@ -40,6 +40,7 @@ function profile(changes: Partial<MachineProfile> = {}): MachineProfile {
     homing: false,
     airAssist: "M8",
     userOrigin: null,
+    parkPosition: null,
     framePower: 0,
     setup: null,
     ...changes,

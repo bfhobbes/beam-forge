@@ -19,6 +19,7 @@ tauri-build = { version = "2.7.4", features = [] }
 bf-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+keepawake = "0.6.1"
 serialport = "4.10.1"
 ts-rs.workspace = true
 tauri = { version = "2.12.5", features = [] }
