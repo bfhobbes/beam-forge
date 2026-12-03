@@ -6,48 +6,41 @@
   import { editor } from "#lib/document/editor.svelte.js";
   import { jobSetup } from "#lib/gcode/job-setup.svelte.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
+  import { workspace } from "#lib/shell/workspace.svelte.js";
   import { SPEEDS, toolpathPreview as preview } from "./preview.svelte.js";
+  import { toolpathActions } from "./toolpath-actions.js";
   import { clock, layerDuration } from "./timeline.js";
 
   /**
    * The toolpath view's docked playback bar: play/pause, the scrubber over
    * the job's timeline, speed, and the elapsed time and layer at the
    * playhead. Mount once per window: it also re-plans the job (debounced)
-   * while the toolpath is shown, and registers the toolpath actions.
+   * while in Preview, and registers the playback action.
    */
 
   /** Re-plan this long after the last change, so typing a value plans once. */
   const DEBOUNCE_MS = 250;
 
-  onMount(() =>
-    actions.register(
-      {
-        id: "view.toolpath",
-        title: "Toggle toolpath preview",
-        group: "View",
-        keywords: ["preview", "simulate", "playback", "gcode", "path", "design"],
-        run: () => preview.toggle(),
-      },
-      {
-        id: "view.toolpath-play",
-        title: "Play or pause toolpath preview",
-        group: "View",
-        keywords: ["preview", "simulate", "playback"],
-        enabled: () => preview.shown && preview.timeline !== null && !preview.external,
-        hint: "Show the toolpath preview first",
-        run: () => preview.playPause(),
-      },
-    ),
-  );
+  onMount(() => actions.register(...toolpathActions(preview, workspace)));
 
-  // Re-plan when the design, machine or placement changes, while shown.
+  // Re-plan when the design, machine or placement changes, in Preview only.
+  // Entering Preview plans at once, so the path shown is never a stale one.
+  let stale = true;
   $effect(() => {
-    if (!preview.shown) return;
+    if (!workspace.plansToolpath || preview.external) {
+      stale = true;
+      return;
+    }
     void [editor.doc, machineSettings.profile, jobSetup.placement];
-    // Plan at once the first time; untracked, or each plan would trigger the next.
-    const delay = untrack(() => (preview.toolpath || preview.problem ? DEBOUNCE_MS : 0));
+    const delay = stale ? 0 : DEBOUNCE_MS;
+    stale = false;
     const timer = setTimeout(() => untrack(() => void preview.refresh()), delay);
     return () => clearTimeout(timer);
+  });
+
+  // Leaving Preview pauses playback.
+  $effect(() => {
+    if (!workspace.playsToolpath) untrack(() => preview.pause());
   });
 
   // The playback clock: one tick per animation frame while playing.

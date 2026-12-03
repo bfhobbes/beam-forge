@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
-  import { isTyping } from "#lib/actions/shortcut.js";
+  import { isTyping, onControl } from "#lib/actions/shortcut.js";
   import { addLayer, batch, insert } from "#lib/document/commands.js";
   import { drawingLayer } from "#lib/document/drawing-layer.svelte.js";
   import { editor } from "#lib/document/editor.svelte.js";
@@ -43,9 +43,13 @@
    * double-clicking text with the select tool edits it too. With
    * `snapping`, moves, resizes and drawing snap to other objects and the bed
    * (and the grid with `snapToGrid`); holding ctrl holds snapping off.
+   * Without `editing` the design is read-only: the selection is kept but not
+   * drawn, and arrow keys only jog. `onspacetap` runs when Space is pressed
+   * and released without panning, focus not on a control.
    */
   let {
     bed,
+    editing = true,
     selecting = true,
     drawing = null,
     ondrawn = () => {},
@@ -55,9 +59,12 @@
     showFills = false,
     snapping = false,
     snapToGrid = false,
+    onspacetap = () => {},
   }: {
     /** The machine's work area: the active profile's bed. */
     bed: Bed;
+    /** Whether the design can be edited and its selection shows. */
+    editing?: boolean;
     /** Whether the select tool is active. */
     selecting?: boolean;
     /** The drawing tool that is active, if any. */
@@ -75,6 +82,8 @@
     snapping?: boolean;
     /** With `snapping`, fall back to the grid. */
     snapToGrid?: boolean;
+    /** Space pressed and released without panning. */
+    onspacetap?: () => void;
   } = $props();
 
   const ZOOM_STEP = 1.25;
@@ -87,6 +96,8 @@
   let pointer = $state.raw<Point | null>(null);
   let spaceHeld = $state(false);
   let panning = $state(false);
+  /** Space went down off any control and hasn't panned yet: releasing it is a tap. */
+  let spaceTap = false;
   /** Read by the tools as each drag starts. */
   const snapOptions = (): SnapOptions => ({
     enabled: snapping,
@@ -142,8 +153,8 @@
 
   const selectionBounds = $derived(scene.boundsOf(selection.ids));
   const overlay = $derived({
-    selected: new Set(selection.ids),
-    bounds: selectionBounds,
+    selected: new Set(editing ? selection.ids : []),
+    bounds: editing ? selectionBounds : null,
     handles: selecting && view ? selectTool.handles(view, scene) : [],
     marquee: selectTool.marquee,
     draft: drawTool.draft,
@@ -313,8 +324,10 @@
     canvas!.focus({ preventScroll: true });
     canvas!.setPointerCapture(event.pointerId);
     pointer = local(event);
-    if (pan) panning = true;
-    else if (drawing) drawTool.down(pointerInput(event), view!, drawing, scene);
+    if (pan) {
+      panning = true;
+      spaceTap = false;
+    } else if (drawing) drawTool.down(pointerInput(event), view!, drawing, scene);
     else selectTool.down(pointerInput(event), view!, scene);
   }
 
@@ -360,6 +373,7 @@
       event.preventDefault();
       drawTool.finish();
     }
+    if (event.key === " " && !event.repeat) spaceTap = !onControl(event.target);
     if (event.key !== " " || !pointer || isTyping(event.target)) return;
     event.preventDefault();
     spaceHeld = true;
@@ -367,17 +381,23 @@
 
   function onkeyup(event: KeyboardEvent) {
     if (modifierKey(event)) return;
-    if (event.key === " ") spaceHeld = false;
+    if (event.key !== " ") return;
+    spaceHeld = false;
+    if (spaceTap) {
+      spaceTap = false;
+      onspacetap();
+    }
   }
 
   /**
    * Arrow keys jog the machine one step while the canvas has focus, nothing
    * is selected (else they nudge the selection) and the machine can jog.
+   * Read-only, a kept selection doesn't count: arrows never nudge.
    */
   function oncanvaskeydown(event: KeyboardEvent) {
     const direction = arrowDirection(event.key);
     if (!direction || event.repeat || event.shiftKey || event.altKey) return;
-    if (event.ctrlKey || event.metaKey || selection.ids.length > 0) return;
+    if (event.ctrlKey || event.metaKey || (editing && selection.ids.length > 0)) return;
     if (!machineControl.canJog) return;
     event.preventDefault();
     void machineControl.jog(direction);
@@ -456,7 +476,14 @@
   }
 </script>
 
-<svelte:window {onkeydown} {onkeyup} onblur={() => (spaceHeld = false)} />
+<svelte:window
+  {onkeydown}
+  {onkeyup}
+  onblur={() => {
+    spaceHeld = false;
+    spaceTap = false;
+  }}
+/>
 
 <div {@attach observeSize} class="relative h-full w-full overflow-hidden">
   <canvas

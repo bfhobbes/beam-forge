@@ -49,6 +49,10 @@ export const defaultKeymap: Readonly<Record<string, Shortcut>> = {
   "file.save-as": "Mod+Shift+S",
   "file.import": "Mod+I",
 
+  "mode.prepare": "Mod+1",
+  "mode.preview": "Mod+2",
+  "mode.machine": "Mod+3",
+
   "view.zoom-in": "Mod+=",
   "view.zoom-out": "Mod+-",
   "view.zoom-fit": "Shift+1",

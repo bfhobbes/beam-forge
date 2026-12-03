@@ -214,7 +214,7 @@ export class SetupChecklist {
     });
   }
 
-  /** Shows the checklist again, from the Machine tab or the command palette. */
+  /** Shows the checklist again, from Machine mode or the command palette. */
   async reopen(): Promise<void> {
     this.open = true;
     this.expanded = this.#nextToDo(this.setup);

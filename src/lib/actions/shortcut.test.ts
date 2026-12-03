@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { formatShortcut, isTyping, matchesShortcut, type KeyPress } from "./shortcut.js";
+import { formatShortcut, isTyping, matchesShortcut, onControl, type KeyPress } from "./shortcut.js";
 
 const press = (key: string, extra: Partial<KeyPress> = {}): KeyPress => ({
   key,
@@ -70,5 +70,24 @@ describe("typing detection", () => {
     expect(isTyping(element({ tagName: "DIV" }))).toBe(false);
     expect(isTyping(element({ tagName: "BUTTON" }))).toBe(false);
     expect(isTyping(null)).toBe(false);
+  });
+});
+
+describe("control detection", () => {
+  const withRole = (tagName: string, role: string | null) =>
+    element({ tagName, getAttribute: (name: string) => (name === "role" ? role : null) });
+
+  it("treats buttons, links, role controls and text fields as controls", () => {
+    expect(onControl(element({ tagName: "BUTTON" }))).toBe(true);
+    expect(onControl(element({ tagName: "A" }))).toBe(true);
+    expect(onControl(element({ tagName: "INPUT" }))).toBe(true);
+    expect(onControl(withRole("DIV", "tab"))).toBe(true);
+    expect(onControl(withRole("SPAN", "slider"))).toBe(true);
+  });
+
+  it("lets the canvas and the page through", () => {
+    expect(onControl(element({ tagName: "CANVAS", getAttribute: () => null }))).toBe(false);
+    expect(onControl(element({ tagName: "BODY" }))).toBe(false);
+    expect(onControl(null)).toBe(false);
   });
 });

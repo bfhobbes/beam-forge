@@ -53,7 +53,7 @@ export function registerJobActions(
 
 /**
  * Starts following the job app-wide, so a job keeps the app busy even while
- * the Machine tab is closed. Returns the cleanup.
+ * outside Machine mode. Returns the cleanup.
  */
 export function startJob(job: MachineJob, connected: () => boolean): () => void {
   const unregister = registerJobActions(job, connected);

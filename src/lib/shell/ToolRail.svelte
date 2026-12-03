@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import ShortcutKeys from "#lib/actions/ShortcutKeys.svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
-  import { tools, toolActionId, toolActions, type ToolId } from "./tools.js";
+  import { tools, toolActionId, type ToolId } from "./tools.js";
 
+  /** Prepare's design tools. The page registers the tool actions, so they work while hidden. */
   let { tool = $bindable("select") }: { tool?: ToolId } = $props();
-
-  onMount(() => actions.register(...toolActions((next) => (tool = next))));
 </script>
 
 <nav
