@@ -21,13 +21,13 @@ egui is not "native" in the OS-widget sense: it is an immediate-mode library tha
 
 Measured on `main` at v0.2.7:
 
-| Area | Size |
-| --- | --- |
+| Area                                                       | Size                                                                                     |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Svelte + TS UI code (`src/`, excluding bindings and tests) | about 18k lines; largest: `machine/` 4.5k, `canvas/` 3k, `document/` 1.8k, `shell/` 1.5k |
-| Frontend tests | 56 files, 8.3k lines, 480 tests |
-| shadcn components + Tailwind styling | 1.8k lines |
-| Simulator frontend | 2.9k lines |
-| Rust for comparison | `bf-core` 24k, `src-tauri` 4.9k, `bf-sim` 4.8k |
+| Frontend tests                                             | 56 files, 8.3k lines, 480 tests                                                          |
+| shadcn components + Tailwind styling                       | 1.8k lines                                                                               |
+| Simulator frontend                                         | 2.9k lines                                                                               |
+| Rust for comparison                                        | `bf-core` 24k, `src-tauri` 4.9k, `bf-sim` 4.8k                                           |
 
 Tauri also provides: the command/IPC layer and 57 `ts-rs` bindings, installers (NSIS, MSI, AppImage, `.deb`) with the simulator sidecar, the signed updater (`tauri-plugin-updater` and the `updates` branch manifest), dialog/clipboard/process plugins, the browser preview, and the web smoke test.
 
