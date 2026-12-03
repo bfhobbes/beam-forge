@@ -45,6 +45,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
         .manage(machine::safety::RealHardwareGate::default())
         .manage(machine::job::JobPicker::default())
         .manage(machine::job::PendingFile::default())
+        .manage(machine::keep_awake::KeepAwakeThread::default())
         .manage(gcode::ExportPicker::default())
         .manage(project::ProjectFiles::default())
         .manage(presets::Presets::default())
@@ -90,6 +91,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
             machine::job::machine_job_stop,
             machine::job::machine_job_stop_wait,
             machine::job::machine_override,
+            machine::keep_awake::machine_set_keep_awake,
             gcode::gcode_summary,
             gcode::gcode_toolpath,
             gcode::gcode_estimate,

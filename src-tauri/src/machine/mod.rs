@@ -8,16 +8,19 @@
 //! [`safety`] keeps the real-hardware gate that [`machine_connect`] checks;
 //! [`settings`] reads and writes `$` settings and keeps the machine profile;
 //! [`job`] runs GCode files and generated jobs; [`control`] jogs, homes,
-//! sets the work origin, toggles air assist and test fires.
+//! sets the work origin, toggles air assist and test fires; [`keep_awake`]
+//! keeps the computer from sleeping while a job runs.
 
 pub mod control;
 pub mod job;
+pub mod keep_awake;
 mod launch;
 pub mod safety;
 pub mod settings;
 mod transport;
 
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use bf_core::machine::{
     Connection, ConnectionState, DEFAULT_BAUD, Dialect, Grbl, JobProgress, MachineEvent,
@@ -188,6 +191,7 @@ pub async fn machine_disconnect<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
         inner.set_state(&app, ConnectionState::Disconnected { reason: None });
         inner.connection.take()
     };
+    keep_awake::disconnected(&app);
     if let Some(connection) = connection {
         // Joins the owner thread, which takes up to one poll interval.
         tauri::async_runtime::spawn_blocking(move || connection.close())
@@ -218,6 +222,7 @@ pub fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     if let Some(connection) = connection {
         connection.close();
     }
+    keep_awake::release_and_wait(app, Duration::from_secs(1));
 }
 
 /// Sends one command line from the console, such as `$I` or `G0 X10`.
@@ -266,6 +271,7 @@ fn on_event<R: Runtime>(app: &AppHandle<R>, generation: u64, event: MachineEvent
             let mut inner = Machine::of(app).lock();
             if inner.generation == generation {
                 let _ = app.emit(job::JOB_EVENT, &progress);
+                keep_awake::job(app, &progress.state);
                 inner.job = Some(progress);
             }
         }
@@ -279,6 +285,7 @@ fn on_event<R: Runtime>(app: &AppHandle<R>, generation: u64, event: MachineEvent
                 inner.set_state(app, ConnectionState::Disconnected { reason });
                 inner.connection.take()
             };
+            keep_awake::disconnected(app);
             drop(stale);
         }
     }
