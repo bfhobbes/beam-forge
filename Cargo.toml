@@ -1,5 +1,12 @@
 [workspace]
-members = ["src-tauri", "simulator/src-tauri", "crates/bf-core", "crates/bf-sim"]
+members = [
+  "src-tauri",
+  "simulator/src-tauri",
+  "simulator-egui",
+  "crates/bf-core",
+  "crates/bf-sim",
+  "crates/bf-sim-host",
+]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +19,8 @@ publish = false
 [workspace.dependencies]
 bf-core = { path = "crates/bf-core" }
 bf-sim = { path = "crates/bf-sim" }
+bf-sim-host = { path = "crates/bf-sim-host" }
+bf-egui-kit = { path = "crates/bf-egui-kit" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ts-rs = "12.0.1"

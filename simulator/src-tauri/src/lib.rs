@@ -1,13 +1,10 @@
 //! Beam Forge Simulator: one `bf-sim` GRBL controller on a real-time clock,
 //! reachable over a TCP "fake USB" link. Tauri commands here are thin; the
-//! clock is in [`machine`] and the link in [`link`]. [`launch`] covers running
-//! as Beam Forge's built-in simulator.
+//! host itself (clock in [`machine`], link in [`link`], [`launch`] for
+//! running as Beam Forge's built-in simulator) is in `bf-sim-host`, shared
+//! with the egui simulator.
 
-pub mod burn;
-pub mod inspector;
-pub mod launch;
-pub mod link;
-pub mod machine;
+pub use bf_sim_host::{burn, inspector, launch, link, machine};
 
 use burn::BurnBatch;
 use inspector::InspectorBatch;

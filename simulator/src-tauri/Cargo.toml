@@ -19,6 +19,7 @@ tauri-build = { version = "2.7.4", features = [] }
 # the machine it talks to cannot share a bug.
 [dependencies]
 bf-sim.workspace = true
+bf-sim-host.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
