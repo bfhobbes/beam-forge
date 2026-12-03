@@ -498,6 +498,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bf-egui-kit"
+version = "0.2.7"
+dependencies = [
+ "egui",
+ "egui_kittest",
+]
+
+[[package]]
 name = "bf-sim"
 version = "0.2.7"
 dependencies = [
@@ -531,6 +539,7 @@ dependencies = [
 name = "bf-simulator-egui"
 version = "0.2.7"
 dependencies = [
+ "bf-egui-kit",
  "bf-sim",
  "bf-sim-host",
  "dirs",

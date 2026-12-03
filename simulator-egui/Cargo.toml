@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 bf-sim.workspace = true
 bf-sim-host.workspace = true
+bf-egui-kit.workspace = true
 dirs = "7.0.0"
 eframe = { version = "0.38.0", default-features = false, features = [
   "accesskit",

@@ -2,9 +2,11 @@
 //! (`alarm 1`, `error 20 line 3`, `stall 2s`), the same text a scenario
 //! script uses, so the panel and Rust tests share one parser.
 
+use bf_egui_kit::widgets::{self, BadgeVariant, FieldLabel, TextField};
+use bf_egui_kit::{Button, Icon, Size, Variant};
 use bf_sim_host::link::Host;
 use bf_sim_host::machine::MachineSnapshot;
-use eframe::egui::{self, TextEdit, Ui};
+use eframe::egui::{self, Ui};
 
 use crate::format::whole_number;
 
@@ -110,163 +112,163 @@ impl FaultPanel {
         let mut action: Option<Result<String, String>> = None;
         let mut scenario = None;
         let mut clear = false;
+        let button = |text| Button::new(text).variant(Variant::Outline).size(Size::Sm);
 
-        ui.horizontal(|ui| {
-            ui.strong("Faults");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                clear = ui.small_button("Clear faults").clicked();
-            });
-        });
-        ui.label(
-            egui::RichText::new(
-                "Faults show in the protocol inspector. Clearing ends stalls, latency, a \
-                 smaller RX buffer, pending errors and the scenario; alarms need a reset, \
-                 as on the real board.",
-            )
-            .small()
-            .weak(),
-        );
+        widgets::section(
+            ui,
+            "Faults",
+            |ui| {
+                clear = Button::new("Clear faults")
+                    .icon(Icon::X)
+                    .variant(Variant::Ghost)
+                    .size(Size::Xs)
+                    .show(ui)
+                    .clicked();
+            },
+            |ui| {
+                widgets::muted_label(
+                    ui,
+                    "Faults show in the protocol inspector. Clearing ends stalls, latency, a \
+                     smaller RX buffer, pending errors and the scenario; alarms need a reset, \
+                     as on the real board.",
+                    true,
+                );
 
-        let label = ui.weak("Alarm");
-        ui.horizontal(|ui| {
-            let alarm = ALARMS.iter().find(|(code, _)| *code == self.alarm);
-            let text = alarm.map_or(String::new(), |(code, name)| format!("ALARM:{code} {name}"));
-            egui::ComboBox::from_id_salt("alarm")
-                .selected_text(text)
-                .width(ui.available_width() - 70.0)
-                .show_ui(ui, |ui| {
-                    for (code, name) in ALARMS {
-                        ui.selectable_value(&mut self.alarm, code, format!("ALARM:{code} {name}"));
+                ui.horizontal(|ui| {
+                    let alarms: Vec<_> = ALARMS
+                        .iter()
+                        .map(|(code, name)| (*code, format!("ALARM:{code} {name}")))
+                        .collect();
+                    let width = ui.available_width() - 88.0;
+                    widgets::select(
+                        ui,
+                        FieldLabel::Hidden("Alarm"),
+                        width,
+                        &alarms,
+                        &mut self.alarm,
+                    );
+                    let raise = Button::new("Raise")
+                        .icon(Icon::Siren)
+                        .variant(Variant::Destructive)
+                        .size(Size::Sm);
+                    if raise.show(ui).clicked() {
+                        action = Some(Ok(format!("alarm {}", self.alarm)));
                     }
-                })
-                .response
-                .labelled_by(label.id);
-            if ui.button("Raise").clicked() {
-                action = Some(Ok(format!("alarm {}", self.alarm)));
-            }
-        });
-
-        let label = ui.weak("Error, answering a line (1 is the next)");
-        let error_code = ERRORS.iter().find(|(code, _)| *code == self.error);
-        let text = error_code.map_or(String::new(), |(code, name)| format!("error:{code} {name}"));
-        egui::ComboBox::from_id_salt("error")
-            .selected_text(text)
-            .width(ui.available_width() - 30.0)
-            .show_ui(ui, |ui| {
-                for (code, name) in ERRORS {
-                    ui.selectable_value(&mut self.error, code, format!("error:{code} {name}"));
-                }
-            })
-            .response
-            .labelled_by(label.id);
-        // egui sizes rows from the last frame's content, so a row that is
-        // too wide overflows the panel instead of wrapping: one control per row.
-        ui.horizontal(|ui| {
-            let line = ui.weak("Line");
-            ui.add(
-                TextEdit::singleline(&mut self.error_line)
-                    .desired_width(40.0)
-                    .font(egui::TextStyle::Monospace),
-            )
-            .labelled_by(line.id);
-            if ui.button("Answer").clicked() {
-                let code = self.error;
-                action = Some(with_number(&self.error_line, "The line", |line| {
-                    format!("error {code} line {line}")
-                }));
-            }
-        });
-
-        ui.columns(2, |columns| {
-            let door = if machine.state.starts_with("Door") {
-                ("Close door", "door closed")
-            } else {
-                ("Open door", "door open")
-            };
-            let full = |ui: &mut Ui, text: &str| {
-                ui.add_sized([ui.available_width(), 0.0], egui::Button::new(text))
-                    .clicked()
-            };
-            if full(&mut columns[0], door.0) {
-                action = Some(Ok(door.1.into()));
-            }
-            if full(&mut columns[1], "Feed hold") {
-                action = Some(Ok("hold".into()));
-            }
-        });
-        if ui
-            .add_sized(
-                [ui.available_width(), 0.0],
-                egui::Button::new("Pull the USB cable"),
-            )
-            .clicked()
-        {
-            action = Some(Ok("disconnect".into()));
-        }
-
-        egui::Grid::new("fault-numbers")
-            .num_columns(3)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                let rows: [NumberRow; 3] = [
-                    ("Stall, ms", &mut self.stall, "Stall", "The stall", |ms| {
-                        format!("stall {ms}ms")
-                    }),
-                    (
-                        "Ack latency, ms",
-                        &mut self.latency,
-                        "Set",
-                        "The latency",
-                        |ms| format!("latency {ms}ms"),
-                    ),
-                    (
-                        "RX buffer, bytes",
-                        &mut self.rx,
-                        "Shrink",
-                        "The RX buffer",
-                        |bytes| format!("rx {bytes}"),
-                    ),
-                ];
-                for (label, value, button, what, make) in rows {
-                    let label = ui.weak(label);
-                    ui.add(
-                        TextEdit::singleline(value)
-                            .desired_width(72.0)
-                            .font(egui::TextStyle::Monospace),
+                });
+                ui.horizontal(|ui| {
+                    let errors: Vec<_> = ERRORS
+                        .iter()
+                        .map(|(code, name)| (*code, format!("error:{code} {name}")))
+                        .collect();
+                    let width = ui.available_width() - 130.0;
+                    widgets::select(
+                        ui,
+                        FieldLabel::Hidden("Error"),
+                        width,
+                        &errors,
+                        &mut self.error,
+                    );
+                    TextField::new(
+                        FieldLabel::Hidden("Line, counting from the next (1)"),
+                        &mut self.error_line,
                     )
-                    .labelled_by(label.id);
-                    if ui.button(button).clicked() {
-                        action = Some(with_number(value, what, make));
+                    .mono()
+                    .width(40.0)
+                    .show(ui);
+                    if button("Answer").show(ui).clicked() {
+                        let code = self.error;
+                        action = Some(with_number(&self.error_line, "The line", |line| {
+                            format!("error {code} line {line}")
+                        }));
                     }
-                    ui.end_row();
-                }
-            });
+                });
 
-        let label = ui
-            .horizontal(|ui| {
-                let label = ui.strong("Scenario");
-                if machine.scenario_pending > 0 {
-                    ui.weak(format!("{} to fire", machine.scenario_pending));
+                ui.columns(2, |columns| {
+                    let door = if machine.state.starts_with("Door") {
+                        ("Close door", Icon::DoorClosed, "door closed")
+                    } else {
+                        ("Open door", Icon::DoorOpen, "door open")
+                    };
+                    if button(door.0)
+                        .icon(door.1)
+                        .fill_width()
+                        .show(&mut columns[0])
+                        .clicked()
+                    {
+                        action = Some(Ok(door.2.into()));
+                    }
+                    let hold = button("Feed hold").icon(Icon::Hand).fill_width();
+                    if hold.show(&mut columns[1]).clicked() {
+                        action = Some(Ok("hold".into()));
+                    }
+                });
+                let pull = button("Pull the USB cable").icon(Icon::Unplug).fill_width();
+                if pull.show(ui).clicked() {
+                    action = Some(Ok("disconnect".into()));
                 }
-                label.id
-            })
-            .inner;
-        ui.add(
-            TextEdit::multiline(&mut self.script)
-                .code_editor()
-                .desired_rows(7)
-                .desired_width(f32::INFINITY),
-        )
-        .labelled_by(label);
-        if ui
-            .add_sized(
-                [ui.available_width(), 0.0],
-                egui::Button::new("Run scenario"),
-            )
-            .clicked()
-        {
-            scenario = Some(self.script.clone());
-        }
+
+                egui::Grid::new("fault-numbers")
+                    .num_columns(3)
+                    .spacing([8.0, 8.0])
+                    .show(ui, |ui| {
+                        let rows: [NumberRow; 3] = [
+                            ("Stall, ms", &mut self.stall, "Stall", "The stall", |ms| {
+                                format!("stall {ms}ms")
+                            }),
+                            (
+                                "Ack latency, ms",
+                                &mut self.latency,
+                                "Set",
+                                "The latency",
+                                |ms| format!("latency {ms}ms"),
+                            ),
+                            (
+                                "RX buffer, bytes",
+                                &mut self.rx,
+                                "Shrink",
+                                "The RX buffer",
+                                |bytes| format!("rx {bytes}"),
+                            ),
+                        ];
+                        for (label, value, text, what, make) in rows {
+                            let label = widgets::muted_label(ui, label, false);
+                            TextField::new(FieldLabel::By(label.id), value)
+                                .mono()
+                                .width(72.0)
+                                .show(ui);
+                            if button(text).show(ui).clicked() {
+                                action = Some(with_number(value, what, make));
+                            }
+                            ui.end_row();
+                        }
+                    });
+
+                let label = ui
+                    .horizontal(|ui| {
+                        let label = ui.label(widgets::medium("Scenario"));
+                        if machine.scenario_pending > 0 {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let text = format!("{} to fire", machine.scenario_pending);
+                                    widgets::badge(ui, &text, None, BadgeVariant::Secondary);
+                                },
+                            );
+                        }
+                        label.id
+                    })
+                    .inner;
+                widgets::text_area(ui, FieldLabel::By(label), &mut self.script, 8);
+                if button("Run scenario")
+                    .icon(Icon::Play)
+                    .fill_width()
+                    .show(ui)
+                    .clicked()
+                {
+                    scenario = Some(self.script.clone());
+                }
+            },
+        );
 
         let result = if clear {
             host.with_machine(|machine, _| machine.clear_faults());

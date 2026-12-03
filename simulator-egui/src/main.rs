@@ -68,6 +68,13 @@ fn run(renderer: Renderer, host: Arc<Host>, launched: bool) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let name = renderer_name(cc);
+            bf_egui_kit::install(&cc.egui_ctx);
+            // For screenshots: `BF_SIM_THEME=light` or `=dark`; otherwise the system's.
+            match std::env::var("BF_SIM_THEME").as_deref() {
+                Ok("light") => cc.egui_ctx.set_theme(egui::Theme::Light),
+                Ok("dark") => cc.egui_ctx.set_theme(egui::Theme::Dark),
+                _ => {}
+            }
             eprintln!("Beam Forge Simulator: rendering with {name}");
             if launched {
                 // Close when the app that launched us closes our stdin, or

@@ -8,6 +8,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use bf_egui_kit::widgets::{self, BadgeVariant};
+use bf_egui_kit::{Button, Icon, Palette, Size, Variant};
 use bf_sim_host::link::Host;
 use bf_sim_host::machine::MachineSnapshot;
 use eframe::egui::{
@@ -20,7 +22,9 @@ use crate::export::{png_bytes, save_download};
 use crate::format::clock;
 
 /// Playback speeds: simulated ms per wall ms.
-const RATES: [f64; 3] = [1.0, 10.0, 100.0];
+const RATES: [(f64, &str); 3] = [(1.0, "1x"), (10.0, "10x"), (100.0, "100x")];
+const COLOURINGS: [(Colouring, &str); 2] =
+    [(Colouring::Power, "By power"), (Colouring::Pass, "By pass")];
 /// How close (screen points) a click must be to pick a burn.
 const PICK_RADIUS: f64 = 6.0;
 const OUTSIDE: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd8);
@@ -210,67 +214,89 @@ impl BurnView {
 
         // Toolbar.
         let mut fit = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Burn view");
-            ui.add_space(8.0);
-            ui.toggle_value(&mut self.options.show_travel, "Travel");
-            ui.selectable_value(&mut self.options.colouring, Colouring::Power, "By power");
-            ui.selectable_value(&mut self.options.colouring, Colouring::Pass, "By pass");
-            if let Some(line) = *selection {
-                let count = self.model.by_line.get(&line).map_or(0, Vec::len);
-                let detail = if count > 0 {
-                    format!("{count} segments")
-                } else {
-                    "no burn".to_string()
-                };
-                ui.label(
-                    egui::RichText::new(format!("Line {line}"))
-                        .monospace()
-                        .color(HIGHLIGHT),
-                );
-                ui.weak(detail);
-                if ui
-                    .small_button("✕")
-                    .on_hover_text(format!("Stop highlighting line {line}"))
-                    .clicked()
-                {
-                    *selection = None;
+        let mut clear = false;
+        let mut png = false;
+        let options = &mut self.options;
+        let model = &self.model;
+        widgets::toolbar(
+            ui,
+            |ui| {
+                ui.label(widgets::title("Burn view"));
+                let travel = Button::toggle("Travel", options.show_travel).size(Size::Xs);
+                if travel.show(ui).clicked() {
+                    options.show_travel = !options.show_travel;
                 }
-            }
-            ui.separator();
-            let laser_text = if laser > 0.0 {
-                egui::RichText::new(format!("Laser {}%", (laser * 100.0).round()))
-                    .color(ui.visuals().error_fg_color)
-            } else {
-                egui::RichText::new("Laser off").weak()
-            };
-            ui.label(laser_text);
-            ui.label(if air {
-                egui::RichText::new("Air on")
-            } else {
-                egui::RichText::new("Air off").weak()
+                widgets::segmented(
+                    ui,
+                    "Colour burns by",
+                    Size::Xs,
+                    &COLOURINGS,
+                    &mut options.colouring,
+                );
+                if let Some(line) = *selection {
+                    let count = model.by_line.get(&line).map_or(0, Vec::len);
+                    let detail = if count > 0 {
+                        format!("Line {line} · {count} segments")
+                    } else {
+                        format!("Line {line} · no burn")
+                    };
+                    widgets::badge(ui, &detail, None, BadgeVariant::Outline);
+                    let stop = Button::icon_only(Icon::X, format!("Stop highlighting line {line}"))
+                        .variant(Variant::Ghost)
+                        .size(Size::Xs);
+                    if stop.show(ui).clicked() {
+                        *selection = None;
+                    }
+                }
+            },
+            420.0,
+            |ui| {
+                let png_button = Button::new("PNG")
+                    .icon(Icon::ImageDown)
+                    .variant(Variant::Outline)
+                    .size(Size::Sm);
+                png = png_button.show(ui).clicked();
+                let ghost = |text, icon| {
+                    Button::new(text)
+                        .icon(icon)
+                        .variant(Variant::Ghost)
+                        .size(Size::Sm)
+                };
+                clear = ghost("Clear bed", Icon::Eraser).show(ui).clicked();
+                fit = ghost("Fit", Icon::Maximize).show(ui).clicked();
+                let (text, variant) = if air {
+                    ("Air on", BadgeVariant::Secondary)
+                } else {
+                    ("Air off", BadgeVariant::Outline)
+                };
+                widgets::badge(ui, text, Some(Icon::Wind), variant);
+                if laser > 0.0 {
+                    let text = format!("Laser {}%", (laser * 100.0).round());
+                    widgets::badge(ui, &text, Some(Icon::Zap), BadgeVariant::Destructive);
+                } else {
+                    widgets::badge(ui, "Laser off", Some(Icon::Zap), BadgeVariant::Outline);
+                }
+            },
+        );
+        if clear {
+            host.with_machine(|machine, _| machine.clear_burns());
+            self.poll(host);
+            self.notice.clear();
+        }
+        if png {
+            self.notice = "Capturing…".into();
+            let slot = self.screenshot.clone();
+            let ctx = ui.ctx().clone();
+            ui.ctx().request_screenshot(move |image| {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(image);
+                ctx.request_repaint();
             });
-            fit = ui.button("Fit").clicked();
-            if ui.button("Clear bed").clicked() {
-                host.with_machine(|machine, _| machine.clear_burns());
-                self.poll(host);
-                self.notice.clear();
-            }
-            if ui.button("PNG").clicked() {
-                self.notice = "Capturing…".into();
-                let slot = self.screenshot.clone();
-                let ctx = ui.ctx().clone();
-                ui.ctx().request_screenshot(move |image| {
-                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(image);
-                    ctx.request_repaint();
-                });
-                // Set below, once the canvas rect is known.
-                self.capture = Some(Rect::NOTHING);
-            }
-        });
+            // Set below, once the canvas rect is known.
+            self.capture = Some(Rect::NOTHING);
+        }
 
-        // Canvas: everything but the two rows under it.
-        let footer = 2.0 * ui.spacing().interact_size.y + 3.0 * ui.spacing().item_spacing.y;
+        // Canvas: everything but the playback bar and status line under it.
+        let footer = 76.0;
         let size = Vec2::new(
             ui.available_width(),
             (ui.available_height() - footer).max(120.0),
@@ -295,71 +321,107 @@ impl BurnView {
         self.interact(ui, rect, &response, selection);
         self.paint(ui, rect, machine, at, laser, air, *selection);
         self.save_capture(ui);
+        let border = Palette::of(ui).border;
+        ui.painter()
+            .hline(rect.x_range(), rect.max.y, egui::Stroke::new(1.0, border));
 
         // Playback.
-        ui.horizontal(|ui| {
-            // egui's default fonts have no play or pause glyphs.
-            let label = if self.playing { "Pause" } else { "Play" };
-            if ui.button(label).clicked() {
-                self.toggle_play(span);
-            }
-            let time = if self.live { span.1 } else { self.cursor };
-            let mut position = time;
-            let label = ui.weak("Position");
-            ui.spacing_mut().slider_width = (ui.available_width() - 300.0).max(80.0);
-            let slider = ui
-                .add_enabled(
-                    count > 0,
-                    egui::Slider::new(&mut position, span.0..=span.1.max(span.0)).show_value(false),
-                )
-                .labelled_by(label.id);
-            if slider.changed() {
-                self.live = false;
-                self.playing = false;
-                self.cursor = position;
-            }
-            ui.monospace(format!(
-                "{} / {}",
-                clock(time - span.0),
-                clock(span.1 - span.0)
-            ));
-            for rate in RATES {
-                ui.selectable_value(&mut self.rate, rate, format!("{rate}x"));
-            }
-            if ui.selectable_label(self.live, "Live").clicked() {
-                self.live = true;
-                self.playing = false;
-            }
-        });
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(16, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (icon, name) = if self.playing {
+                        (Icon::Pause, "Pause")
+                    } else {
+                        (Icon::Play, "Play")
+                    };
+                    let play = Button::icon_only(icon, name)
+                        .variant(Variant::Outline)
+                        .size(Size::Sm);
+                    if play.show(ui).clicked() {
+                        self.toggle_play(span);
+                    }
+                    let time = if self.live { span.1 } else { self.cursor };
+                    // Right to left, so the slider takes what is left (`flex-1`).
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let live = Button::toggle("Live", self.live)
+                            .icon(Icon::Radio)
+                            .size(Size::Xs);
+                        if live.show(ui).clicked() {
+                            self.live = true;
+                            self.playing = false;
+                        }
+                        widgets::segmented(ui, "Playback speed", Size::Xs, &RATES, &mut self.rate);
+                        ui.label(
+                            widgets::mono(format!(
+                                "{} / {}",
+                                clock(time - span.0),
+                                clock(span.1 - span.0)
+                            ))
+                            .size(12.0),
+                        );
+                        let mut position = time;
+                        ui.spacing_mut().slider_width = ui.available_width() - 8.0;
+                        let slider = ui
+                            .add_enabled(
+                                count > 0,
+                                egui::Slider::new(&mut position, span.0..=span.1.max(span.0))
+                                    .show_value(false),
+                            )
+                            .accessible_name("Playback position");
+                        if slider.changed() {
+                            self.live = false;
+                            self.playing = false;
+                            self.cursor = position;
+                        }
+                    });
+                });
+            });
 
         // Status line.
-        ui.horizontal_wrapped(|ui| {
-            match at {
-                Some(at) => {
-                    let segment = &self.model.segments[at.index];
-                    if ui
-                        .link(egui::RichText::new(format!("Line {}", segment.line)).monospace())
-                        .on_hover_text("Highlight this line")
-                        .clicked()
-                    {
-                        *selection = Some(segment.line);
+        egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: 16,
+                right: 16,
+                top: 0,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    match at {
+                        Some(at) => {
+                            let segment = &self.model.segments[at.index];
+                            let text = format!("Line {}", segment.line);
+                            let line = Button::new(&text)
+                                .variant(Variant::Ghost)
+                                .size(Size::Xs)
+                                .tooltip("Highlight this line");
+                            if line.show(ui).clicked() {
+                                *selection = Some(segment.line);
+                            }
+                            widgets::muted_label(ui, modal(segment).join(" · "), true);
+                        }
+                        None => {
+                            widgets::muted_label(
+                                ui,
+                                "Nothing burned yet. Run a job from a connected host.",
+                                true,
+                            );
+                        }
                     }
-                    ui.monospace(modal(segment).join(" · "));
-                }
-                None => {
-                    ui.weak("Nothing burned yet. Run a job from a connected host.");
-                }
-            }
-            if self.truncated {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "Trace full: later motion isn't shown.",
-                );
-            }
-            if !self.notice.is_empty() {
-                ui.weak(&self.notice);
-            }
-        });
+                    if self.truncated {
+                        let colour = Palette::of(ui).destructive;
+                        ui.label(
+                            widgets::muted("Trace full: later motion isn't shown.")
+                                .size(12.0)
+                                .color(colour),
+                        );
+                    }
+                    if !self.notice.is_empty() {
+                        widgets::muted_label(ui, &self.notice, true);
+                    }
+                });
+            });
     }
 
     fn tick(&mut self, ui: &Ui) {

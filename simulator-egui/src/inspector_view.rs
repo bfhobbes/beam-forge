@@ -7,9 +7,11 @@ use eframe::egui::{
     text::LayoutJob,
 };
 
-use crate::burn::HIGHLIGHT;
 use crate::export::save_download;
 use crate::protocol::{Entry, FILTER_KINDS, Filter, ProtocolLog, Tone, export_text, segments};
+use bf_egui_kit::tokens::oklch;
+use bf_egui_kit::widgets::{self, FieldLabel, TextField};
+use bf_egui_kit::{self as kit, Button, Icon, Palette, Size, Variant};
 
 /// Samples the graphs span: all the host keeps (15 s).
 const SPAN: usize = 300;
@@ -67,86 +69,136 @@ impl InspectorView {
             .filter(|entry| self.filter.shows(entry))
             .collect();
         let mut clear = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Protocol inspector");
-            ui.add_space(8.0);
-            for ((_, label), shown) in FILTER_KINDS.iter().zip(&mut self.filter.kinds) {
-                ui.toggle_value(shown, *label);
-            }
-            let search = ui.weak("Search");
-            ui.add(egui::TextEdit::singleline(&mut self.filter.search).desired_width(140.0))
-                .labelled_by(search.id);
-        });
-        ui.horizontal_wrapped(|ui| {
-            let follow = if self.follow {
-                "Pause scroll"
-            } else {
-                "Follow"
-            };
-            if ui.selectable_label(!self.follow, follow).clicked() {
-                self.follow = !self.follow;
-            }
-            clear = ui.button("Clear").clicked();
-            if ui
-                .add_enabled(!shown.is_empty(), egui::Button::new("Copy"))
-                .clicked()
-            {
-                ui.ctx().copy_text(export_text(shown.iter().copied()));
-                self.notice = format!("Copied {} lines.", shown.len());
-            }
-            if ui
-                .add_enabled(!shown.is_empty(), egui::Button::new("Export"))
-                .clicked()
-            {
-                self.notice =
-                    match save_download("log", export_text(shown.iter().copied()).as_bytes()) {
-                        Ok(path) => format!("Saved {} lines to {}", shown.len(), path.display()),
-                        Err(error) => error,
-                    };
-            }
-        });
-
-        ui.columns(2, |columns| {
-            let rx: Vec<u32> = self.samples.iter().map(|s| s.rx).collect();
-            let overflowed: Vec<bool> = self.samples.iter().map(|s| s.overflowed > 0).collect();
-            buffer_graph(
-                &mut columns[0],
-                "RX buffer",
-                "bytes",
-                &rx,
-                self.rx_capacity,
-                &overflowed,
-            );
-            let planner: Vec<u32> = self.samples.iter().map(|s| s.planner).collect();
-            buffer_graph(
-                &mut columns[1],
-                "Planner",
-                "blocks",
-                &planner,
-                self.planner_capacity,
-                &[],
-            );
-        });
-        if !self.notice.is_empty() {
-            ui.weak(&self.notice);
+        let mut copy = false;
+        let mut export = false;
+        let any = !shown.is_empty();
+        let filter = &mut self.filter;
+        let follow = &mut self.follow;
+        widgets::toolbar(
+            ui,
+            |ui| {
+                ui.label(widgets::title("Protocol inspector"));
+                for ((_, label), shown) in FILTER_KINDS.iter().zip(&mut filter.kinds) {
+                    let toggle = Button::toggle(label, *shown)
+                        .size(Size::Xs)
+                        .name(format!("Show {}", label.to_lowercase()));
+                    if toggle.show(ui).clicked() {
+                        *shown = !*shown;
+                    }
+                }
+                TextField::new(FieldLabel::Hidden("Search the log"), &mut filter.search)
+                    .hint("Search")
+                    .width(160.0)
+                    .show(ui);
+            },
+            390.0,
+            |ui| {
+                let small = |text, icon| Button::new(text).icon(icon).size(Size::Sm);
+                export = small("Export", Icon::Save)
+                    .variant(Variant::Outline)
+                    .enabled(any)
+                    .show(ui)
+                    .clicked();
+                copy = small("Copy", Icon::Copy)
+                    .variant(Variant::Ghost)
+                    .enabled(any)
+                    .show(ui)
+                    .clicked();
+                clear = small("Clear", Icon::Trash2)
+                    .variant(Variant::Ghost)
+                    .show(ui)
+                    .clicked();
+                let (text, icon) = if *follow {
+                    ("Pause scroll", Icon::Pause)
+                } else {
+                    ("Follow", Icon::ArrowDownToLine)
+                };
+                let button = small(text, icon)
+                    .variant(if *follow {
+                        Variant::Ghost
+                    } else {
+                        Variant::Secondary
+                    })
+                    .selected(!*follow);
+                if button.show(ui).clicked() {
+                    *follow = !*follow;
+                }
+            },
+        );
+        if copy {
+            ui.ctx().copy_text(export_text(shown.iter().copied()));
+            self.notice = format!("Copied {} lines.", shown.len());
         }
-        ui.separator();
+        if export {
+            self.notice = match save_download("log", export_text(shown.iter().copied()).as_bytes())
+            {
+                Ok(path) => format!("Saved {} lines to {}", shown.len(), path.display()),
+                Err(error) => error,
+            };
+        }
+
+        let border = Palette::of(ui).border;
+        let graphs = egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(16, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.columns(2, |columns| {
+                    let rx: Vec<u32> = self.samples.iter().map(|s| s.rx).collect();
+                    let overflowed: Vec<bool> =
+                        self.samples.iter().map(|s| s.overflowed > 0).collect();
+                    buffer_graph(
+                        &mut columns[0],
+                        "RX buffer",
+                        "bytes",
+                        &rx,
+                        self.rx_capacity,
+                        &overflowed,
+                    );
+                    let planner: Vec<u32> = self.samples.iter().map(|s| s.planner).collect();
+                    buffer_graph(
+                        &mut columns[1],
+                        "Planner",
+                        "blocks",
+                        &planner,
+                        self.planner_capacity,
+                        &[],
+                    );
+                });
+            });
+        let rect = graphs.response.rect;
+        ui.painter()
+            .hline(rect.x_range(), rect.max.y, Stroke::new(1.0, border));
+        if !self.notice.is_empty() {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(16, 4))
+                .show(ui, |ui| widgets::muted_label(ui, &self.notice, true));
+        }
 
         if shown.is_empty() {
-            ui.weak("No traffic yet. Connect a host to see every byte it exchanges.");
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(16, 8))
+                .show(ui, |ui| {
+                    widgets::muted_label(
+                        ui,
+                        "No traffic yet. Connect a host to see every byte it exchanges.",
+                        false,
+                    )
+                });
         }
         let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
         let mut picked = None;
+        let p = Palette::of(ui);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
+            .content_margin(egui::Margin::symmetric(16, 8))
             .stick_to_bottom(self.follow)
             .show_rows(ui, row_height, shown.len(), |ui, rows| {
                 for entry in &shown[rows] {
                     let job = layout(ui, entry);
                     let fill = if entry.line.is_some() && entry.line == *selection {
-                        HIGHLIGHT.gamma_multiply(0.25)
+                        kit::tokens::alpha(p.highlight, 0.2)
                     } else if entry.error {
-                        ui.visuals().error_fg_color.gamma_multiply(0.12)
+                        kit::tokens::alpha(p.destructive, 0.1)
                     } else {
                         Color32::TRANSPARENT
                     };
@@ -190,18 +242,21 @@ impl InspectorView {
     }
 }
 
+/// Tailwind colours the Svelte inspector uses: sky-700/300, amber-700/300,
+/// violet-700/300, beside the theme's foreground, muted and destructive.
 fn tone_colour(ui: &Ui, tone: Tone) -> Color32 {
-    let dark = ui.visuals().dark_mode;
+    let p = Palette::of(ui);
+    let pick = |light: (f32, f32, f32), dark: (f32, f32, f32)| {
+        let (l, c, h) = if p.dark { dark } else { light };
+        oklch(l, c, h, 1.0)
+    };
     match tone {
-        Tone::Time | Tone::Muted => ui.visuals().weak_text_color(),
-        Tone::Out if dark => Color32::from_rgb(0x7d, 0xd3, 0xfc),
-        Tone::Out => Color32::from_rgb(0x03, 0x69, 0xa1),
-        Tone::In => ui.visuals().text_color(),
-        Tone::Realtime if dark => Color32::from_rgb(0xfc, 0xd3, 0x4d),
-        Tone::Realtime => Color32::from_rgb(0xb4, 0x53, 0x09),
-        Tone::Error => ui.visuals().error_fg_color,
-        Tone::Event if dark => Color32::from_rgb(0xc4, 0xb5, 0xfd),
-        Tone::Event => Color32::from_rgb(0x6d, 0x28, 0xd9),
+        Tone::Time | Tone::Muted => p.muted_foreground,
+        Tone::Out => pick((0.5, 0.134, 242.749), (0.828, 0.111, 230.318)),
+        Tone::In => p.foreground,
+        Tone::Realtime => pick((0.555, 0.163, 48.998), (0.879, 0.169, 91.605)),
+        Tone::Error => p.destructive,
+        Tone::Event => pick((0.491, 0.27, 292.581), (0.811, 0.111, 293.571)),
     }
 }
 
@@ -211,7 +266,7 @@ fn layout(ui: &Ui, entry: &Entry) -> LayoutJob {
     for (text, tone) in segments(entry) {
         let mut format = TextFormat::simple(font.clone(), tone_colour(ui, tone));
         if tone == Tone::Realtime {
-            format.background = HIGHLIGHT.gamma_multiply(0.15);
+            format.background = kit::tokens::alpha(Palette::of(ui).highlight, 0.15);
         }
         job.append(&text, 0.0, format);
     }
@@ -229,12 +284,13 @@ fn buffer_graph(
 ) {
     let current = values.last().copied().unwrap_or(0);
     let full = capacity > 0 && current >= capacity;
+    let p = Palette::of(ui);
     ui.horizontal(|ui| {
-        ui.weak(label);
+        widgets::muted_label(ui, label, true);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = egui::RichText::new(format!("{current}/{capacity} {unit}")).monospace();
+            let text = widgets::mono(format!("{current}/{capacity} {unit}")).size(12.0);
             ui.label(if full {
-                text.color(ui.visuals().error_fg_color)
+                text.color(p.destructive)
             } else {
                 text
             });
@@ -250,13 +306,7 @@ fn buffer_graph(
         )
     });
     let painter = ui.painter_at(rect);
-    painter.rect(
-        rect,
-        4.0,
-        ui.visuals().faint_bg_color,
-        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        egui::StrokeKind::Inside,
-    );
+    widgets::inset(ui, rect);
     let step = rect.width() / (SPAN.max(2) - 1) as f32;
     let offset = SPAN.saturating_sub(values.len());
     let x = |index: usize| rect.min.x + (offset + index) as f32 * step;

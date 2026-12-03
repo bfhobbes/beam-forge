@@ -15,7 +15,8 @@ use egui_kittest::kittest::Queryable;
 fn harness() -> Harness<'static, SimApp> {
     let host = Arc::new(Host::start(Profile::diode_laser(), 0));
     let mut harness = Harness::builder()
-        .with_size([1280.0, 1000.0])
+        .with_size([1280.0, 1800.0])
+        .with_context_setup(bf_egui_kit::install)
         .build_ui_state(
             |ui, app: &mut SimApp| app.show(ui, None),
             SimApp::new(host, "test"),
@@ -26,11 +27,11 @@ fn harness() -> Harness<'static, SimApp> {
     harness
 }
 
-/// Clicks the first control labelled `label`, after a frame so state set
-/// directly has laid out.
+/// Clicks the control labelled `label`, after a frame so state set directly
+/// has laid out. Labels are unique: `get_by_label` fails on a duplicate.
 fn click(harness: &mut Harness<'static, SimApp>, label: &str) {
     harness.run_steps(1);
-    harness.get_all_by_label(label).next().unwrap().click();
+    harness.get_by_label(label).click();
     harness.run_steps(2);
 }
 
@@ -57,12 +58,11 @@ fn events(harness: &Harness<'static, SimApp>) -> Vec<String> {
 fn speed_buttons_set_the_simulation_speed() {
     let mut harness = harness();
     assert_eq!(machine(&harness).speed, Speed::X1);
-    // The header's speed buttons come before the burn view's playback rates.
     for (label, speed) in [
-        ("Instant", Speed::Instant),
-        ("100x", Speed::X100),
-        ("10x", Speed::X10),
-        ("1x", Speed::X1),
+        ("Simulation speed: Instant", Speed::Instant),
+        ("Simulation speed: 100x", Speed::X100),
+        ("Simulation speed: 10x", Speed::X10),
+        ("Simulation speed: 1x", Speed::X1),
     ] {
         click(&mut harness, label);
         assert_eq!(machine(&harness).speed, speed, "after {label}");

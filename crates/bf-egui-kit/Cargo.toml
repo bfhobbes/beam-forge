@@ -1,0 +1,15 @@
+[package]
+name = "bf-egui-kit"
+description = "Beam Forge's egui design kit (spike, #62): shadcn tokens, Geist and Lucide fonts, and the controls screens are built from"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# UI only: no app state, no bf-sim, no bf-core.
+[dependencies]
+egui = { version = "0.38.0", default-features = false, features = ["default_fonts"] }
+
+[dev-dependencies]
+egui_kittest = "0.38.0"
