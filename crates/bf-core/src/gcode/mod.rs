@@ -27,11 +27,12 @@ use crate::plan::{LayerPlan, Move, Plan, PlanOptions, plan};
 use crate::project::{CutLayer, DesignDocument, Point};
 
 pub use frame::{
-    FRAME_SPEED, FrameProgram, FrameShape, GeneratedFrame, MAX_FRAME_POWER, convex_hull, frame,
+    FRAME_SPEED, FrameProgram, FrameShape, GeneratedFrame, MAX_FRAME_POWER, convex_hull,
+    file_frame_refusal, frame, frame_file,
 };
 pub(crate) use grbl::{number, write as write_grbl, write_frame as write_grbl_frame};
 pub use run::{DesignRun, RunPlan, WorkPlacement, run};
-pub use scan::{UnknownBounds, scan, scan_reader};
+pub use scan::{FileOutline, HEAD_UNKNOWN, ScannedFile, UnknownBounds, scan, scan_reader};
 pub use toolpath::{Toolpath, estimate, toolpath};
 
 /// Positions closer to the bed edge than this still count as on the bed.
@@ -194,6 +195,21 @@ pub struct JobSummary {
     /// place, such as `G92`. `bounds` then can't be trusted, `inside_bed` is
     /// false and `warning` says why. `None` for a generated job.
     pub unknown_bounds: Option<UnknownBounds>,
+    /// For a GCode file that starts wherever the head is (`G91` from the
+    /// start, as LightBurn's "current position" output): placed from the
+    /// head's position, if it was known. `None` for any other job.
+    #[serde(default)]
+    pub start_relative: Option<StartRelative>,
+}
+
+/// How a start-relative file was placed: from where the head is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gcode/")]
+pub struct StartRelative {
+    /// The head's work position the file was placed from, or `None` when it
+    /// isn't known yet, leaving the bounds unchecked.
+    pub head: Option<Point>,
 }
 
 /// GCode and what it does.
@@ -322,12 +338,7 @@ impl PlacedJob {
         document
             .validate()
             .map_err(|error| GcodeError(error.to_string()))?;
-        let dialect = dialect(profile.firmware).ok_or_else(|| {
-            GcodeError(format!(
-                "Beam Forge can't write GCode for {} yet.",
-                profile.firmware.display_name()
-            ))
-        })?;
+        let dialect = dialect_for(profile)?;
         let corner = Corner::of(profile);
 
         // Plan from where the head is: the bed origin, or the start position.
@@ -425,6 +436,7 @@ impl PlacedJob {
                 constant_power_layers: constant_power_layers(&self.plan, &document.layers),
                 constant_power_line: None,
                 unknown_bounds: None,
+                start_relative: None,
             },
             gcode: written.gcode,
         };
@@ -536,6 +548,16 @@ impl Corner {
             y: self.height.map_or(p.y, |h| h - p.y),
         }
     }
+}
+
+/// The dialect that writes GCode for `profile`'s firmware.
+fn dialect_for(profile: &MachineProfile) -> Result<&'static dyn Dialect, GcodeError> {
+    dialect(profile.firmware).ok_or_else(|| {
+        GcodeError(format!(
+            "Beam Forge can't write GCode for {} yet.",
+            profile.firmware.display_name()
+        ))
+    })
 }
 
 /// Why `bounds` don't fit on the bed, if they don't.

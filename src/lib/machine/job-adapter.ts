@@ -63,6 +63,12 @@ export interface JobAdapter {
    * low frame power), as a job named "Frame". The job's name.
    */
   frame(request: FrameRequest): Promise<string>;
+  /**
+   * Traces the file `pickFile` checked, as `shape`, like `frame`: around
+   * the head if the file starts wherever the head is. Refuses a file whose
+   * bounds are unknown, or that changed since it was checked. The job's name.
+   */
+  frameFile(profile: MachineProfile | null, shape: FrameShape): Promise<string>;
   /** The running job's progress, or the last job's final progress. */
   current(): Promise<JobProgress | null>;
   pause(): Promise<void>;
@@ -84,6 +90,7 @@ export const desktopJob: JobAdapter = {
     invoke<Preflight>("machine_preflight", { document, profile, placement, name }),
   runDocument: (job) => invoke<RunPlan>("machine_run_document", { ...job }),
   frame: (request) => invoke<string>("machine_frame", { ...request }),
+  frameFile: (profile, shape) => invoke<string>("machine_frame_file", { profile, shape }),
   current: () => invoke<JobProgress | null>("machine_job"),
   pause: () => invoke<void>("machine_job_pause"),
   resume: () => invoke<void>("machine_job_resume"),
@@ -108,6 +115,9 @@ export const previewJob: JobAdapter = {
     throw new Error(PREVIEW_UNAVAILABLE);
   },
   frame: async () => {
+    throw new Error(PREVIEW_UNAVAILABLE);
+  },
+  frameFile: async () => {
     throw new Error(PREVIEW_UNAVAILABLE);
   },
   current: async () => null,

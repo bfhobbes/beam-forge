@@ -26,6 +26,7 @@ const summary: JobSummary = {
   constantPowerLayers: [],
   constantPowerLine: null,
   unknownBounds: null,
+  startRelative: null,
 };
 
 const allPass: Preflight = {

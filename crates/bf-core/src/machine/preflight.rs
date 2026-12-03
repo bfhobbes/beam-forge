@@ -225,10 +225,21 @@ pub fn check_homed(profile: Option<&MachineProfile>, homed: bool) -> PreflightCh
 }
 
 /// The job, placed as it will run, stays on the bed. A GCode file whose
-/// bounds couldn't be worked out warns rather than passing.
+/// bounds couldn't be worked out, or that starts wherever the head is before
+/// the head's position is known, warns rather than passing.
 pub fn check_bounds(summary: &JobSummary) -> PreflightCheck {
     use PreflightCheckId::Bounds as Id;
-    if let Some(unknown) = &summary.unknown_bounds {
+    let head_unknown = summary
+        .start_relative
+        .is_some_and(|start| start.head.is_none());
+    if head_unknown && summary.unknown_bounds.is_none() {
+        PreflightCheck::flag(
+            Id,
+            CheckLevel::Warn,
+            "Couldn't check bounds",
+            crate::gcode::HEAD_UNKNOWN,
+        )
+    } else if let Some(unknown) = &summary.unknown_bounds {
         PreflightCheck::flag(
             Id,
             CheckLevel::Warn,
@@ -388,6 +399,7 @@ mod tests {
             constant_power_layers: Vec::new(),
             constant_power_line: None,
             unknown_bounds: None,
+            start_relative: None,
         }
     }
 

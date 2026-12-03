@@ -4,7 +4,8 @@
 //! `machine_pick_file` asks for a file, scans it and returns its pre-run
 //! checklist; `machine_run_file` checks it again and streams it;
 //! `machine_run_document` generates GCode from the design in memory and
-//! streams that the same way; `machine_frame` streams the job's frame.
+//! streams that the same way; `machine_frame` streams the job's frame, and
+//! `machine_frame_file` the picked file's.
 //! Pause, resume and stop act on the running job, and `machine_override`
 //! moves the feed and laser power overrides live. Progress arrives as
 //! `machine:job` events carrying a [`JobProgress`]; the last one for a job
@@ -23,13 +24,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use bf_core::gcode::{
-    DesignRun, FrameShape, JobPlacement, JobSummary, RunPlan, frame, run, scan_reader,
+    DesignRun, FrameShape, JobPlacement, JobSummary, RunPlan, ScannedFile, file_frame_refusal,
+    frame, frame_file, run,
 };
 use bf_core::machine::{
     ConnectionHandle, Job, JobProgress, MachineProfile, OverrideKind, Preflight, PreflightCheckId,
     SendError, preflight, preflight_file,
 };
-use bf_core::project::DesignDocument;
+use bf_core::project::{DesignDocument, Point};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
@@ -70,7 +72,7 @@ pub struct PendingFile(Mutex<Option<CheckedFile>>);
 struct CheckedFile {
     path: PathBuf,
     stamp: FileStamp,
-    summary: JobSummary,
+    scanned: ScannedFile,
 }
 
 /// What tells whether a file changed since it was checked.
@@ -98,6 +100,9 @@ pub struct PickedFile {
     /// The file's name, which the job runs under.
     pub name: String,
     pub preflight: Preflight,
+    /// Why the file can't be framed wherever the head is, e.g. it uses
+    /// `G92`; `None` if it can.
+    pub frame_refusal: Option<String>,
 }
 
 /// Asks for a GCode file, scans it against `profile` (the active machine
@@ -132,17 +137,22 @@ pub async fn machine_pick_file<R: Runtime>(
         let stamp = FileStamp::of(&path).map_err(unreadable)?;
         let bed = profile.clone().unwrap_or_default();
         let file = File::open(&path).map_err(unreadable)?;
-        let summary = scan_reader(BufReader::new(file), &bed).map_err(unreadable)?;
+        let scanned = ScannedFile::read(BufReader::new(file), &bed).map_err(unreadable)?;
         // The connection may have changed while the dialog was open.
         let handle = handle(&dialog)?;
-        let preflight = file_checks(&dialog, &handle, profile.as_ref(), &summary);
+        let preflight = file_checks(&dialog, &handle, profile.as_ref(), &scanned);
         let name = file_name(&path);
+        let frame_refusal = file_frame_refusal(&scanned);
         *dialog.state::<PendingFile>().0.lock().unwrap() = Some(CheckedFile {
             path,
             stamp,
-            summary,
+            scanned,
         });
-        Ok(Some(PickedFile { name, preflight }))
+        Ok(Some(PickedFile {
+            name,
+            preflight,
+            frame_refusal,
+        }))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -167,14 +177,12 @@ pub async fn machine_run_file<R: Runtime>(
         let Some(checked) = pending.as_ref() else {
             return Err("Pick a GCode file first.".to_string());
         };
-        let name = file_name(&checked.path);
-        if FileStamp::of(&checked.path).ok().as_ref() != Some(&checked.stamp) {
+        if let Err(changed) = unchanged(checked) {
             *pending = None;
-            return Err(format!(
-                "{name} changed since it was checked. Run it again to check it."
-            ));
+            return Err(changed);
         }
-        let checks = file_checks(&app, &handle, profile.as_ref(), &checked.summary);
+        let name = file_name(&checked.path);
+        let checks = file_checks(&app, &handle, profile.as_ref(), &checked.scanned);
         if let Some(refusal) = checks.refusal(&acknowledged.unwrap_or_default()) {
             return Err(refusal);
         }
@@ -188,6 +196,57 @@ pub async fn machine_run_file<R: Runtime>(
     .map_err(|error| error.to_string())?
 }
 
+/// Traces the outline of the file `machine_pick_file` checked: its bounding
+/// box or rubber band (convex hull), with the laser off (or at the profile's
+/// low frame power). A file that starts wherever the head is is traced
+/// around the head's position. Refuses a file whose bounds are unknown, or
+/// that changed since it was checked. Runs as a job named "Frame", like a
+/// design's frame; the file stays picked.
+#[tauri::command]
+pub async fn machine_frame_file<R: Runtime>(
+    app: AppHandle<R>,
+    profile: Option<MachineProfile>,
+    shape: FrameShape,
+) -> Result<String, String> {
+    let handle = handle(&app)?;
+    ready(&handle)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending = app.state::<PendingFile>();
+        let mut pending = pending.0.lock().unwrap();
+        let Some(checked) = pending.as_ref() else {
+            return Err("Pick a GCode file first.".to_string());
+        };
+        if let Err(changed) = unchanged(checked) {
+            *pending = None;
+            return Err(changed);
+        }
+        let profile = profile.unwrap_or_default();
+        let framed = frame_file(
+            &checked.scanned,
+            &profile,
+            Machine::work_position(&app),
+            shape,
+        )
+        .map_err(|error| error.to_string())?;
+        let job = Job::from_lines(FRAME_JOB.to_string(), framed.lines());
+        handle.start_job(job).map_err(|error| error.to_string())?;
+        Ok(FRAME_JOB.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Refuses a file that changed since it was checked.
+fn unchanged(checked: &CheckedFile) -> Result<(), String> {
+    if FileStamp::of(&checked.path).ok().as_ref() == Some(&checked.stamp) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} changed since it was checked. Run it again to check it.",
+        file_name(&checked.path)
+    ))
+}
+
 /// The name a file runs under, as `Job::from_file` names it.
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -196,15 +255,25 @@ fn file_name(path: &Path) -> String {
     )
 }
 
-/// The pre-run checks for a file against the machine as last reported.
+/// The pre-run checks for a file against the machine as last reported. A
+/// file that starts wherever the head is is placed from the head's reported
+/// work position.
 fn file_checks<R: Runtime>(
     app: &AppHandle<R>,
     handle: &ConnectionHandle,
     profile: Option<&MachineProfile>,
-    summary: &JobSummary,
+    scanned: &ScannedFile,
 ) -> Preflight {
     let status = Machine::of(app).lock().status.clone();
-    preflight_file(profile, status.as_ref(), handle.homed(), summary)
+    let head = status
+        .as_ref()
+        .and_then(|status| status.work_position)
+        .map(|position| Point {
+            x: position.x,
+            y: position.y,
+        });
+    let summary = scanned.placed(head, &profile.cloned().unwrap_or_default());
+    preflight_file(profile, status.as_ref(), handle.homed(), &summary)
 }
 
 /// The pre-run checklist for the design, placed as `placement` says: the

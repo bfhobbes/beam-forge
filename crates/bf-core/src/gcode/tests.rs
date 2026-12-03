@@ -1028,3 +1028,102 @@ fn test_grid_snapshot() {
     let cells = generate(&doc, &profile(), absolute(), None).unwrap();
     snapshot("test-grid", &cells.gcode);
 }
+
+/// A file cutting a 40 × 20 rectangle at (10, 10) and a dot at (60, 40).
+const FRAME_FILE: &str = "G21 G90\nG0 X10 Y10\nM4 S0\nG1 X50 S500 F1000\nG1 Y30\nG1 X10\nG1 Y10\nG0 X60 Y40\nG1 X60.001\nM5\n";
+
+#[test]
+fn file_frames_trace_its_box_or_hull_with_the_laser_off() {
+    let machine = framing_profile();
+    let file = ScannedFile::scan(FRAME_FILE, &machine);
+    let boxed = frame_file(&file, &machine, Some(HEAD), FrameShape::Box).unwrap();
+    let corners = [
+        (10.0, 10.0),
+        (60.001, 10.0),
+        (60.001, 40.0),
+        (10.0, 40.0),
+        (10.0, 10.0),
+    ]
+    .map(|(x, y)| Point { x, y });
+    assert_eq!(visited(&boxed.gcode), corners);
+    assert_eq!(boxed.bounds, file.summary.bounds);
+    assert_eq!(boxed.warning, None);
+    // Laser off: `M5 S0`, no `S` on the moves, and the head stays put after.
+    let lines: Vec<&str> = boxed.lines().filter(|l| !l.starts_with(';')).collect();
+    assert_eq!(lines[..2], ["G21 G90", "M5 S0"]);
+    assert_eq!(lines[3], "G1 X60.001 Y10 F3000");
+    assert_eq!(lines.last(), Some(&"M5"));
+    assert!(boxed.gcode.contains("; Frame: bounding box, laser off"));
+    assert!(boxed.gcode.contains("; Start from: the file's coordinates"));
+
+    let band = frame_file(&file, &machine, Some(HEAD), FrameShape::RubberBand).unwrap();
+    let mut hull = vec![
+        Point { x: 10.0, y: 10.0 },
+        Point { x: 50.0, y: 10.0 },
+        Point { x: 60.001, y: 40.0 },
+        Point { x: 60.0, y: 40.0 },
+        Point { x: 10.0, y: 30.0 },
+    ];
+    hull.push(hull[0]);
+    assert_eq!(visited(&band.gcode), hull);
+}
+
+#[test]
+fn file_frames_at_low_power_use_the_profile_frame_power() {
+    let mut machine = framing_profile();
+    machine.frame_power = 1.0;
+    let file = ScannedFile::scan(FRAME_FILE, &machine);
+    for shape in [FrameShape::Box, FrameShape::RubberBand] {
+        let framed = frame_file(&file, &machine, None, shape).unwrap();
+        let lines: Vec<&str> = framed.lines().filter(|l| !l.starts_with(';')).collect();
+        assert_eq!(lines[1], "M4 S0", "{shape:?}");
+        assert!(lines[3].ends_with(" S10 F3000"), "{shape:?}: {}", lines[3]);
+        assert_eq!(lines.last(), Some(&"M5"));
+        assert!(framed.gcode.contains("low power 1% (M4 S10)"));
+        let report = bf_sim::check(&framed.gcode, Profile::diode_laser());
+        assert!(report.passed(), "{shape:?}: {report}");
+    }
+}
+
+#[test]
+fn a_start_relative_file_is_framed_around_the_head_and_returns_there() {
+    let machine = framing_profile();
+    let file = ScannedFile::scan(
+        "G91\nG0 X10 Y5\nM4 S100\nG1 X20\nG1 Y15\nG1 X-20\nG1 Y-15\nM5\n",
+        &machine,
+    );
+    let framed = frame_file(&file, &machine, Some(HEAD), FrameShape::Box).unwrap();
+    let at = |x: f64, y: f64| Point {
+        x: HEAD.x + x,
+        y: HEAD.y + y,
+    };
+    let mut expected = vec![at(10.0, 5.0), at(30.0, 5.0), at(30.0, 20.0), at(10.0, 20.0)];
+    expected.push(expected[0]);
+    expected.push(HEAD);
+    assert_eq!(visited(&framed.gcode), expected);
+    assert!(
+        framed
+            .gcode
+            .contains("; Start from: where the head is, X150 Y200")
+    );
+    // Not knowing where the head is, it refuses.
+    let refused = frame_file(&file, &machine, None, FrameShape::Box).unwrap_err();
+    assert!(
+        refused.to_string().contains("position isn't known"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_file_with_unknown_bounds_is_refused_with_its_reason() {
+    let machine = framing_profile();
+    let file = ScannedFile::scan("G0 X10 Y10\nG92 X0 Y0\nG1 X20\n", &machine);
+    let refused = frame_file(&file, &machine, Some(HEAD), FrameShape::RubberBand).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Can't frame the file: it uses G92 (line 2), so where it goes isn't known."
+    );
+    assert_eq!(file_frame_refusal(&file), Some(refused.to_string()));
+    let empty = ScannedFile::scan("; nothing\n", &machine);
+    assert!(frame_file(&empty, &machine, Some(HEAD), FrameShape::Box).is_err());
+}

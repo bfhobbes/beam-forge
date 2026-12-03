@@ -8,6 +8,7 @@ import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
 import type { PickedFile } from "#lib/bindings/PickedFile.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
 import type { PreflightCheckId } from "#lib/bindings/PreflightCheckId.js";
+import type { FrameShape } from "#lib/bindings/gcode/FrameShape.js";
 import type { RunPlan } from "#lib/bindings/gcode/RunPlan.js";
 import { Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
 import { emptyDocument } from "#lib/document/model.js";
@@ -94,6 +95,7 @@ function fakeAdapter(current: JobProgress | null = null) {
       preflight: {
         checks: [{ id: "machineReady", level: "pass", title: "Machine idle", detail: null }],
       },
+      frameRefusal: null,
     })),
     runFile: vi.fn(
       async (_profile: MachineProfile | null, _acknowledged: PreflightCheckId[]) => "sample-job.gc",
@@ -110,6 +112,7 @@ function fakeAdapter(current: JobProgress | null = null) {
     })),
     runDocument: vi.fn(async (job: { name: string }) => squarePlan(job.name)),
     frame: vi.fn(async (_request: FrameRequest) => "Frame"),
+    frameFile: vi.fn(async (_profile: MachineProfile | null, _shape: FrameShape) => "Frame"),
     current: vi.fn(async () => current),
     pause: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
@@ -192,7 +195,11 @@ describe("MachineJob", () => {
   });
 
   describe("running a file", () => {
-    const picked = (preflight: Preflight): PickedFile => ({ name: "logo.nc", preflight });
+    const picked = (preflight: Preflight, frameRefusal: string | null = null): PickedFile => ({
+      name: "logo.nc",
+      preflight,
+      frameRefusal,
+    });
     const idle = {
       id: "machineReady",
       level: "pass",
@@ -206,7 +213,10 @@ describe("MachineJob", () => {
       detail: "The job goes up to 5 mm outside the 200 × 200 mm bed.",
     } as const;
     const profile = { name: "Phecda" } as MachineProfile;
-    const options = (alwaysShow = false) => ({ profile: () => profile, prefs: { alwaysShow } });
+    const options = (alwaysShow = false, askFramed = false) => ({
+      profile: () => profile,
+      prefs: { alwaysShow, askFramed },
+    });
 
     it("starts with no checklist when every check passes", async () => {
       const { adapter } = fakeAdapter();
@@ -236,12 +246,69 @@ describe("MachineJob", () => {
       const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
 
       await job.runFile();
-      expect(job.fileChecklist).toEqual({ name: "logo.nc", items: [idle, bounds] });
+      expect(job.fileChecklist).toEqual({
+        name: "logo.nc",
+        items: [idle, bounds],
+        frameRefusal: null,
+        framed: false,
+      });
       expect(adapter.runFile).not.toHaveBeenCalled();
 
       expect(await job.startFile()).toBe(true);
       expect(adapter.runFile).toHaveBeenCalledWith(profile, ["bounds"]);
       expect(job.fileChecklist).toBeNull();
+    });
+
+    it("asks whether the file was framed, and framing it answers", async () => {
+      const { adapter } = fakeAdapter();
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options(false, true));
+
+      // Every machine check passes, but the file wasn't framed.
+      await job.runFile();
+      const framing = job.fileChecklist?.items.find((item) => item.id === "framed");
+      expect(framing?.level).toBe("warn");
+      expect(framing?.title).toBe("Not framed");
+      expect(adapter.runFile).not.toHaveBeenCalled();
+      expect(job.canFrameFile).toBe(true);
+
+      expect(await job.frameFile("rubberBand")).toBe(true);
+      expect(adapter.frameFile).toHaveBeenCalledWith(profile, "rubberBand");
+      expect(job.fileChecklist?.framed).toBe(true);
+      expect(job.fileChecklist?.items.find((item) => item.id === "framed")).toEqual({
+        id: "framed",
+        level: "pass",
+        title: "Framed since the last change",
+        detail: null,
+      });
+
+      // Starting doesn't acknowledge the framing question to the machine.
+      expect(await job.startFile()).toBe(true);
+      expect(adapter.runFile).toHaveBeenCalledWith(profile, []);
+
+      // Picking the file again asks again.
+      await job.runFile();
+      expect(job.fileChecklist?.framed).toBe(false);
+      expect(job.fileChecklist?.items.find((item) => item.id === "framed")?.level).toBe("warn");
+    });
+
+    it("can't frame a file with unknown bounds, and says why a frame failed", async () => {
+      const { adapter } = fakeAdapter();
+      const reason = "Can't frame the file: it uses G92 (line 4), so where it goes isn't known.";
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [idle, bounds] }, reason));
+      const job = new MachineJob(adapter, new Lifecycle(), undefined, options());
+
+      await job.runFile();
+      expect(job.fileChecklist?.frameRefusal).toBe(reason);
+      expect(job.canFrameFile).toBe(false);
+      expect(await job.frameFile("box")).toBe(false);
+      expect(adapter.frameFile).not.toHaveBeenCalled();
+
+      adapter.pickFile.mockResolvedValueOnce(picked({ checks: [idle, bounds] }));
+      await job.runFile();
+      adapter.frameFile.mockRejectedValueOnce(new Error("A job is already running."));
+      expect(await job.frameFile("box")).toBe(false);
+      expect(job.error).toBe("A job is already running.");
+      expect(job.fileChecklist?.framed).toBe(false);
     });
 
     it("won't start while a check blocks", async () => {
