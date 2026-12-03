@@ -31,7 +31,7 @@ pub use control::{
 };
 pub use dialect::{Dialect, Grbl, dialect};
 pub use handshake::{BANNER_TIMEOUT, Handshake, HandshakeError, handshake};
-pub use job::{Job, JobError, JobLines, JobProgress, JobState, job_line};
+pub use job::{Job, JobError, JobLines, JobProgress, JobState, PARK_NOT_HOMED, Park, job_line};
 pub use lines::LineReader;
 pub use overrides::{
     OVERRIDE_DEFAULT, OVERRIDE_MAX, OVERRIDE_MIN, OverrideBytes, OverrideKind, clamp_override,

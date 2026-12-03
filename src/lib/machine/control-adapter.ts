@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { JogDirection } from "#lib/bindings/JogDirection.js";
 import type { MachineCommand } from "#lib/bindings/MachineCommand.js";
 import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
+import type { Point } from "#lib/bindings/project/Point.js";
 import type { TestFire } from "#lib/bindings/TestFire.js";
 import { desktop } from "#lib/desktop/platform.js";
 import { PREVIEW_UNAVAILABLE } from "./adapter.js";
@@ -19,6 +20,8 @@ export interface ControlAdapter {
   testFire(fire: TestFire, profile: MachineProfile | null): Promise<TestFire>;
   /** Runs the homing cycle and resolves once it has finished; rejects with why it failed. */
   testHome(): Promise<void>;
+  /** The head's machine position; rejects unless connected, idle and homed. */
+  parkHere(): Promise<Point>;
 }
 
 export const desktopControl: ControlAdapter = {
@@ -28,6 +31,7 @@ export const desktopControl: ControlAdapter = {
   command: (command, profile) => invoke<void>("machine_command", { command, profile }),
   testFire: (fire, profile) => invoke<TestFire>("machine_test_fire", { fire, profile }),
   testHome: () => invoke<void>("machine_test_home"),
+  parkHere: () => invoke<Point>("machine_park_here"),
 };
 
 const unavailable = async (): Promise<never> => {
@@ -42,6 +46,7 @@ export const previewControl: ControlAdapter = {
   command: unavailable,
   testFire: unavailable,
   testHome: unavailable,
+  parkHere: unavailable,
 };
 
 export const controlAdapter = desktop ? desktopControl : previewControl;

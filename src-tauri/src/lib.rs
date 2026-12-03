@@ -80,6 +80,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
             machine::control::machine_command,
             machine::control::machine_test_fire,
             machine::control::machine_test_home,
+            machine::control::machine_park_here,
             machine::job::machine_pick_file,
             machine::job::machine_run_file,
             machine::job::machine_preflight,

@@ -3,6 +3,8 @@
   import type { OriginCorner } from "#lib/bindings/OriginCorner.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import { machineControl } from "./control.svelte.js";
+  import { ParkFields } from "./park.svelte.js";
   import { machineSettings } from "./settings.svelte.js";
 
   let { profile }: { profile: MachineProfile } = $props();
@@ -25,6 +27,7 @@
   let width = $derived(profile.bed.width);
   let height = $derived(profile.bed.height);
   let framePower = $derived(profile.framePower);
+  const park = $derived(new ParkFields(profile.parkPosition, () => machineControl.parkHere()));
   let saved = $state(false);
 
   const changed = $derived(
@@ -34,11 +37,14 @@
       airAssist !== profile.airAssist ||
       bedFromMachine !== profile.bedFromMachine ||
       width !== profile.bed.width ||
-      height !== profile.bed.height,
+      height !== profile.bed.height ||
+      park.changedFrom(profile.parkPosition),
   );
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    const parkPosition = park.position;
+    if (parkPosition === undefined) return;
     saved = await machineSettings.saveProfile({
       name: name.trim(),
       origin,
@@ -46,6 +52,7 @@
       bedFromMachine,
       bed: { width: Number(width), height: Number(height) },
       framePower: Number(framePower) || 0,
+      parkPosition,
     });
     // Picks up max travel straight away while connected.
     if (saved && bedFromMachine && machineSettings.settings.length > 0) {
@@ -126,6 +133,65 @@
         </span>
       </div>
     </label>
+    <fieldset class="space-y-2 sm:col-span-2">
+      <legend class="text-xs text-muted-foreground">Park after job (machine coordinates)</legend>
+      <div class="flex flex-wrap items-center gap-2">
+        <Input
+          aria-label="Park X"
+          type="number"
+          step="any"
+          placeholder="X"
+          class="w-28"
+          bind:value={park.x}
+        />
+        <Input
+          aria-label="Park Y"
+          type="number"
+          step="any"
+          placeholder="Y"
+          class="w-28"
+          bind:value={park.y}
+        />
+        <span class="text-xs text-muted-foreground">mm</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!machineControl.canParkHere}
+          title={machineControl.canParkHere
+            ? "Park where the head is now. The machine must be homed."
+            : "Connect, and wait for the machine to be idle."}
+          onclick={async () => {
+            if (await park.useCurrent()) saved = false;
+          }}
+        >
+          Use current position
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={park.position === null}
+          onclick={() => {
+            park.clear();
+            saved = false;
+          }}
+        >
+          Clear
+        </Button>
+      </div>
+      {#if park.error}
+        <p role="alert" class="text-xs text-destructive">{park.error}</p>
+      {:else if park.position === undefined}
+        <p class="text-xs text-destructive">Enter both X and Y, or clear them.</p>
+      {:else}
+        <p class="text-xs text-muted-foreground">
+          {park.position
+            ? "When a job finishes, the head moves here. Only once the machine is homed."
+            : "Off: the head stays where the job ends."}
+        </p>
+      {/if}
+    </fieldset>
   </div>
 
   <section aria-label="From the controller" class="space-y-1">
@@ -158,6 +224,6 @@
     {#if saved}
       <span role="status" class="text-xs text-muted-foreground">Saved</span>
     {/if}
-    <Button type="submit" disabled={!changed}>Save profile</Button>
+    <Button type="submit" disabled={!changed || park.position === undefined}>Save profile</Button>
   </div>
 </form>

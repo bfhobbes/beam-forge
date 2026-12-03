@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::job::Park;
 use super::settings::Settings;
 use super::{MachineInfo, PortInfo};
 use crate::Firmware;
@@ -121,6 +122,10 @@ pub struct MachineProfile {
     /// Where "Start from: user origin" places jobs, in work coordinates. Set
     /// from the head's position while connected.
     pub user_origin: Option<Point>,
+    /// Where the head moves when a job finishes, in machine coordinates
+    /// (mm). `None` leaves it where the job ended. Only used once the
+    /// machine has been homed on the connection.
+    pub park_position: Option<Point>,
     /// Low-power frame: percent of full power to frame at (`M4`), up to
     /// [`MAX_FRAME_POWER`]. 0 frames with the laser off.
     pub frame_power: f64,
@@ -160,6 +165,7 @@ impl Default for MachineProfile {
             homing: false,
             air_assist: "M8".to_string(),
             user_origin: None,
+            park_position: None,
             frame_power: 0.0,
             setup: None,
         }
@@ -247,6 +253,16 @@ impl MachineProfile {
         }
     }
 
+    /// Where a finished job parks the head, if anywhere: the park position
+    /// at the lower of the X and Y max rates, so neither axis is asked to go
+    /// faster than it can.
+    pub fn park(&self) -> Option<Park> {
+        self.park_position.map(|position| Park {
+            position,
+            feed: self.max_rate.x.min(self.max_rate.y),
+        })
+    }
+
     pub fn validate(&self) -> Result<(), ProfileError> {
         let fail = |why: &str| Err(ProfileError(why.to_string()));
         let positive = |v: f64| v.is_finite() && v > 0.0;
@@ -280,6 +296,11 @@ impl MachineProfile {
             && !(origin.x.is_finite() && origin.y.is_finite())
         {
             return fail("The user origin must be a position.");
+        }
+        if let Some(park) = self.park_position
+            && !(park.x.is_finite() && park.y.is_finite())
+        {
+            return fail("The park position must be a position.");
         }
         if !(0.0..=MAX_FRAME_POWER).contains(&self.frame_power) {
             return fail("The low-power frame must be between 0% (laser off) and 5%.");
@@ -563,6 +584,34 @@ mod tests {
         assert_eq!(profile.setup, None, "made before the setup checklist");
         assert_eq!(profile.air_assist, "M8");
         assert_eq!(profile.junction_deviation, 0.01, "GRBL's default $11");
+        assert_eq!(profile.park_position, None, "parking is off");
+        assert_eq!(profile.park(), None);
+    }
+
+    #[test]
+    fn parks_at_the_lower_of_the_x_and_y_max_rates() {
+        let profile = MachineProfile {
+            park_position: Some(Point { x: -150.0, y: -5.0 }),
+            max_rate: AxisValues {
+                x: 6000.0,
+                y: 4000.0,
+                z: 500.0,
+            },
+            ..MachineProfile::default()
+        };
+
+        assert_eq!(
+            profile.park(),
+            Some(Park {
+                position: Point { x: -150.0, y: -5.0 },
+                feed: 4000.0
+            })
+        );
+        let json = serde_json::to_value(&profile).unwrap();
+        assert_eq!(
+            json["parkPosition"],
+            serde_json::json!({ "x": -150.0, "y": -5.0 })
+        );
     }
 
     #[test]

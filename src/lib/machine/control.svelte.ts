@@ -3,6 +3,7 @@ import type { MachineCommand } from "#lib/bindings/MachineCommand.js";
 import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
 import type { MachineSetting } from "#lib/bindings/MachineSetting.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
+import type { Point } from "#lib/bindings/project/Point.js";
 import { lifecycle as appLifecycle, type Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
 import { controlAdapter, type ControlAdapter } from "./control-adapter.js";
 import { machine as appMachine } from "./connection.svelte.js";
@@ -304,6 +305,20 @@ export class MachineControl {
     } finally {
       this.homing = false;
     }
+  }
+
+  /**
+   * Whether "Use current position" can take the head's position for the
+   * park position. Rust also refuses until the machine is homed, which only
+   * it knows.
+   */
+  get canParkHere(): boolean {
+    return this.idle;
+  }
+
+  /** The head's machine position, for the park position. Rejects with why not. */
+  parkHere(): Promise<Point> {
+    return this.#adapter.parkHere();
   }
 
   toggleAirAssist(): Promise<void> {

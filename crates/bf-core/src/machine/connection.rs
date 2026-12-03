@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::control::{HeldJog, JogDirection, TestFire, positive};
 use super::handshake::{Handshake, HandshakeError, handshake};
-use super::job::{ActiveJob, Job, JobAction, JobError, JobProgress, Tick};
+use super::job::{ActiveJob, Job, JobAction, JobError, JobProgress, PARK_NOT_HOMED, Tick};
 use super::overrides::{OverrideKind, OverrideTargets};
 use super::status::{MachineState, MachineStatus, StatusTracker};
 use super::{BANNER_TIMEOUT, Clock, Dialect, LineReader, MachineInfo, Reply, Transport};
@@ -340,6 +340,9 @@ enum Awaiting {
     Quiet,
     /// A held jog's segment; only its first error reaches the event handler.
     HeldJog,
+    /// The jog that parks the head after a job, with the job's final
+    /// progress, which is reported again with a note if the jog fails.
+    Park(Box<JobProgress>),
 }
 
 /// A command line sent and not yet answered.
@@ -443,6 +446,7 @@ impl Connection {
                     firing: owner_firing,
                     homed: owner_homed,
                     overrides: OverrideTargets::default(),
+                    park_failed: None,
                 }
                 .run(lines, inbox, emit)
             })?;
@@ -543,6 +547,9 @@ struct Owner<T, C> {
     firing: Arc<AtomicBool>,
     homed: Arc<AtomicBool>,
     overrides: OverrideTargets,
+    /// A finished job's progress, noting that its park jog was rejected,
+    /// waiting to be reported.
+    park_failed: Option<JobProgress>,
 }
 
 impl<T: Transport, C: Clock> Owner<T, C> {
@@ -876,11 +883,32 @@ impl<T: Transport, C: Clock> Owner<T, C> {
     }
 
     /// Reports the job's progress if its state changed or enough time has
-    /// passed, and lets go of it once it is done.
+    /// passed, and lets go of it once it is done. A job that finished with
+    /// a park position queues its park jog here, so it goes out after the
+    /// job reports finished.
     fn report_job(&mut self, on_event: &mut impl FnMut(MachineEvent)) {
         let Some(job) = &mut self.job else { return };
         let now = self.clock.now();
+        let mut park = job.take_park();
+        // Machine coordinates mean nothing until homing has set them.
+        if park.is_some() && !self.homed.load(Ordering::SeqCst) {
+            job.set_note(PARK_NOT_HOMED);
+            park = None;
+        }
+        // Check mode (`$C`) moves nothing and rejects jogs.
+        if self.status.last().map(|status| status.state) == Some(MachineState::Check) {
+            park = None;
+        }
         let (progress, changed) = job.progress(now);
+        if let Some(park) = park {
+            let mut jog = self
+                .dialect
+                .jog_to_machine(park.position, park.feed)
+                .into_bytes();
+            jog.extend_from_slice(self.dialect.line_ending());
+            let awaiting = Awaiting::Park(Box::new(progress.clone()));
+            self.outbox.push_back((jog, awaiting));
+        }
         let (reported_at, reported_acks) = self.job_reported;
         let moved = progress.acknowledged != reported_acks
             && now.saturating_sub(reported_at) >= JOB_PROGRESS_INTERVAL;
@@ -927,6 +955,9 @@ impl<T: Transport, C: Clock> Owner<T, C> {
             } else if let Some(line) = self.take_reply_line(line) {
                 on_event(MachineEvent::Line(line));
             }
+            if let Some(progress) = self.park_failed.take() {
+                on_event(MachineEvent::Job(progress));
+            }
         }
     }
 
@@ -972,6 +1003,13 @@ impl<T: Transport, C: Clock> Owner<T, C> {
                     shown
                 }
                 Some(Awaiting::Quiet) => reply.is_err().then_some(line),
+                Some(Awaiting::Park(mut progress)) => {
+                    let reason = reply.err()?;
+                    // The job still finished; the note says why it stayed.
+                    progress.note = Some(format!("Couldn't move to the park position: {reason}"));
+                    self.park_failed = Some(*progress);
+                    Some(line)
+                }
                 Some(Awaiting::HeldJog) => {
                     let first = reply.is_err() && self.held_jog.as_mut().is_some_and(HeldJog::fail);
                     first.then_some(line)
@@ -1008,7 +1046,10 @@ mod tests {
 
     use super::*;
     use crate::machine::sim::{Lockstep, SimLink};
-    use crate::machine::{JobState, MachineProfile, MachineState, OverrideKind, job_line};
+    use crate::machine::{
+        JobState, MachineProfile, MachineState, OverrideKind, PARK_NOT_HOMED, Park, job_line,
+    };
+    use crate::project::Point;
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -2275,6 +2316,7 @@ mod tests {
             name: "broken.gcode".into(),
             total: None,
             lines: Box::new(lines.into_iter()),
+            park: None,
         };
         _connection.handle().start_job(job).unwrap();
 
@@ -2483,5 +2525,180 @@ mod tests {
         link.sim().inject(Fault::Alarm(3));
         status_where(&inbox, |s| s.state == MachineState::Alarm);
         assert!(!handle.homed());
+    }
+
+    // ---- parking after a job ----
+
+    const PARK: Park = Park {
+        position: Point {
+            x: -150.0,
+            y: -100.0,
+        },
+        feed: 6000.0,
+    };
+
+    /// A connection to a machine with homing on, homed and idle.
+    fn open_homed(settings: &[(u16, f64)]) -> (SimLink, Connection, Events) {
+        let mut settings = settings.to_vec();
+        settings.push((22, 1.0));
+        let link = sim_link(&settings);
+        let (connection, inbox) = open_ready(&link);
+        assert_eq!(connection.handle().query("$H", WAIT), Ok(Vec::new()));
+        status_where(&inbox, |s| s.state == MachineState::Idle);
+        (link, connection, inbox)
+    }
+
+    /// A short cut that ends 20 mm from where it started.
+    fn short_cut() -> Job {
+        Job::from_lines("cut.gcode", ["G91", "G1 X-20 Y-20 F3000", "G90"])
+    }
+
+    /// Lets a few events go by, long enough for a park jog queued as the
+    /// job ended to reach the controller. A controller in a critical alarm
+    /// may say nothing more until it is reset.
+    fn settle(inbox: &Events) {
+        for _ in 0..5 {
+            if inbox.recv_timeout(Duration::from_millis(500)).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn sent_a_jog(link: &SimLink) -> bool {
+        received_lines(link).contains("$J=")
+    }
+
+    #[test]
+    fn a_finished_job_parks_the_head_once_it_reports_finished() {
+        let (link, connection, inbox) = open_homed(&[]);
+        connection
+            .handle()
+            .start_job(short_cut().parked(Some(PARK)))
+            .unwrap();
+
+        // The job reports finished before the head starts for the park.
+        let finished = loop {
+            match inbox.recv_timeout(WAIT).unwrap() {
+                MachineEvent::Job(progress) if progress.state.is_done() => break progress,
+                MachineEvent::Status(status) => {
+                    assert_ne!(status.state, MachineState::Jog, "moved before finishing");
+                }
+                _ => {}
+            }
+        };
+        assert_eq!(finished.state, JobState::Finished);
+        assert_eq!(finished.note, None);
+
+        let parked = status_where(&inbox, |s| {
+            s.state == MachineState::Idle
+                && s.machine_position
+                    .is_some_and(|p| near([p.x, p.y], [PARK.position.x, PARK.position.y]))
+        });
+        assert!(parked.machine_position.is_some());
+        let at = link.sim().machine_position();
+        assert!(near([at[0], at[1]], [-150.0, -100.0]), "{at:?}");
+        assert!(
+            received_lines(&link).ends_with("G90\n$J=G53 G21 X-150 Y-100 F6000\n"),
+            "{}",
+            received_lines(&link)
+        );
+        assert!(!connection.handle().job_active());
+    }
+
+    #[test]
+    fn a_stopped_job_does_not_park() {
+        let (link, connection, inbox) = open_homed(&[]);
+        let handle = connection.handle();
+        handle.start_job(long_burn(30).parked(Some(PARK))).unwrap();
+        status_where(&inbox, |_| link.sim().laser_power() > 0.0);
+
+        handle.stop_job().unwrap();
+        let progress = follow_job(&inbox, |_| {});
+
+        assert_eq!(
+            progress.last().unwrap().state,
+            JobState::Stopped { warning: None }
+        );
+        settle(&inbox);
+        assert!(!sent_a_jog(&link), "{}", received_lines(&link));
+    }
+
+    #[test]
+    fn a_job_ended_by_an_alarm_does_not_park() {
+        let (link, connection, inbox) = open_homed(&[]);
+        link.sim().run_scenario("after 5: alarm 1".parse().unwrap());
+        connection
+            .handle()
+            .start_job(long_burn(30).parked(Some(PARK)))
+            .unwrap();
+
+        let progress = follow_job(&inbox, |_| {});
+
+        assert!(matches!(
+            progress.last().unwrap().state,
+            JobState::Failed { .. }
+        ));
+        settle(&inbox);
+        assert!(!sent_a_jog(&link), "{}", received_lines(&link));
+    }
+
+    #[test]
+    fn a_job_without_a_park_position_stays_where_it_ended() {
+        let (link, connection, inbox) = open_homed(&[]);
+        connection.handle().start_job(short_cut()).unwrap();
+
+        let progress = follow_job(&inbox, |_| {});
+
+        let last = progress.last().unwrap();
+        assert_eq!((&last.state, &last.note), (&JobState::Finished, &None));
+        settle(&inbox);
+        assert!(!sent_a_jog(&link), "{}", received_lines(&link));
+    }
+
+    #[test]
+    fn an_unhomed_machine_does_not_park_and_says_to_home_first() {
+        let link = laser_link();
+        let (connection, inbox) = open_ready(&link);
+        assert!(!connection.handle().homed());
+        connection
+            .handle()
+            .start_job(short_cut().parked(Some(PARK)))
+            .unwrap();
+
+        let progress = follow_job(&inbox, |_| {});
+
+        let last = progress.last().unwrap();
+        assert_eq!(last.state, JobState::Finished);
+        assert_eq!(last.note.as_deref(), Some(PARK_NOT_HOMED));
+        settle(&inbox);
+        assert!(!sent_a_jog(&link), "{}", received_lines(&link));
+    }
+
+    #[test]
+    fn a_rejected_park_jog_notes_why_and_the_job_still_finished() {
+        // Soft limits on: machine coordinates run from -max travel to 0, so
+        // X+10 is off the machine.
+        let (link, connection, inbox) = open_homed(&[(20, 1.0)]);
+        let outside = Park {
+            position: Point { x: 10.0, y: -10.0 },
+            ..PARK
+        };
+        connection
+            .handle()
+            .start_job(short_cut().parked(Some(outside)))
+            .unwrap();
+
+        let finished = follow_job(&inbox, |_| {}).pop().unwrap();
+        assert_eq!((finished.state, finished.note), (JobState::Finished, None));
+        let noted = next_progress(&inbox);
+
+        assert_eq!(noted.state, JobState::Finished);
+        let note = noted.note.unwrap();
+        assert!(
+            note.starts_with("Couldn't move to the park position: GRBL error 15"),
+            "{note}"
+        );
+        assert!(sent_a_jog(&link));
+        assert_eq!(next_status(&inbox).state, MachineState::Idle);
     }
 }

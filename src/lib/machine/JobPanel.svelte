@@ -127,6 +127,10 @@
       </p>
     {/if}
 
+    {#if progress.note}
+      <p role="status" class="text-xs text-muted-foreground">{progress.note}</p>
+    {/if}
+
     {#if jobState.state === "rejected"}
       <div role="alert" class="space-y-2 rounded-lg border border-destructive/40 p-2 text-sm">
         <p>
