@@ -158,3 +158,16 @@ fn an_error_answers_the_chosen_line() {
         "{events:?}"
     );
 }
+
+/// The settings fields are laid out at a usable width with their values in
+/// them: a width taken from inside the grid was about zero on the first
+/// frame, so the fields were never drawn.
+#[test]
+fn settings_fields_show_their_values() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    let field = harness.get_by_label("$0");
+    let width = field.rect().width();
+    assert!(width > 80.0, "the $0 field is {width} wide");
+    assert_eq!(field.value().as_deref(), Some("10"));
+}

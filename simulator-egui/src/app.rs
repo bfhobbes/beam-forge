@@ -334,11 +334,14 @@ impl SimApp {
                         }
                     }
                 });
+                // Measured outside the grid: inside it, the available width
+                // comes from the last frame's columns, which start at zero,
+                // so the fields would never get any width.
+                let width = (ui.available_width() - 60.0).max(80.0);
                 egui::Grid::new("settings")
                     .num_columns(2)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        let width = ui.available_width() - 60.0;
                         for (id, text) in &mut self.edits {
                             let colour = Palette::of(ui).muted_foreground;
                             let label = ui.label(widgets::mono(format!("${id}")).color(colour));
