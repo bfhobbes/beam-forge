@@ -8,7 +8,11 @@
 
 use std::time::Duration;
 
-use bf_core::machine::{ConnectionHandle, JogDirection, MachineProfile, SendError, TestFire};
+use bf_core::machine::{
+    ConnectionHandle, JogDirection, MachineProfile, MachineState, MachineStatus, SendError,
+    TestFire,
+};
+use bf_core::project::Point;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use ts_rs::TS;
@@ -51,6 +55,39 @@ fn send<R: Runtime, T>(
     command: impl FnOnce(&ConnectionHandle) -> Result<T, SendError>,
 ) -> Result<T, String> {
     command(&handle(app)?).map_err(|error| error.to_string())
+}
+
+/// The head's machine position, for the profile's park position. Refused
+/// unless the machine is connected, idle and homed on this connection:
+/// before homing, machine coordinates don't say where the head is.
+#[tauri::command]
+pub fn machine_park_here<R: Runtime>(app: AppHandle<R>) -> Result<Point, String> {
+    let handle = handle(&app)?;
+    let status = Machine::of(&app).lock().status.clone();
+    park_here(handle.homed(), handle.job_active(), status.as_ref())
+}
+
+fn park_here(
+    homed: bool,
+    job_active: bool,
+    status: Option<&MachineStatus>,
+) -> Result<Point, String> {
+    if job_active {
+        return Err(SendError::JobRunning.to_string());
+    }
+    if !homed {
+        return Err("Home the machine first: until then its position isn't known.".to_string());
+    }
+    let Some(status) = status.filter(|status| status.state == MachineState::Idle) else {
+        return Err("Wait for the machine to be idle.".to_string());
+    };
+    let position = status
+        .machine_position
+        .ok_or_else(|| "The machine hasn't reported its position yet.".to_string())?;
+    Ok(Point {
+        x: position.x,
+        y: position.y,
+    })
 }
 
 /// Jogs `distance` mm in `direction` at `feed` mm/min.
@@ -138,4 +175,50 @@ pub async fn machine_test_home<R: Runtime>(app: AppHandle<R>) -> Result<(), Stri
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod park_tests {
+    use bf_core::machine::{Pins, Position};
+
+    use super::*;
+
+    fn status(state: MachineState, at: Option<Position>) -> MachineStatus {
+        MachineStatus {
+            state,
+            machine_position: at,
+            work_position: None,
+            work_offset: None,
+            feed: 0.0,
+            spindle: None,
+            overrides: None,
+            buffer: None,
+            pins: Pins::default(),
+            accessories: None,
+            line: None,
+        }
+    }
+
+    #[test]
+    fn parks_at_the_head_once_homed_and_idle() {
+        let at = Position {
+            x: -150.0,
+            y: -5.0,
+            z: -1.0,
+        };
+        let idle = status(MachineState::Idle, Some(at));
+
+        assert_eq!(
+            park_here(true, false, Some(&idle)),
+            Ok(Point { x: -150.0, y: -5.0 })
+        );
+        let refused = park_here(false, false, Some(&idle)).unwrap_err();
+        assert!(refused.starts_with("Home the machine first"), "{refused}");
+        assert!(park_here(true, true, Some(&idle)).is_err(), "job running");
+        let jogging = status(MachineState::Jog, Some(at));
+        assert!(park_here(true, false, Some(&jogging)).is_err());
+        assert!(park_here(true, false, None).is_err());
+        let unknown = status(MachineState::Idle, None);
+        assert!(park_here(true, false, Some(&unknown)).is_err());
+    }
 }

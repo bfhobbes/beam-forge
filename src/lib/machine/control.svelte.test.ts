@@ -58,6 +58,7 @@ function fakeAdapter() {
       durationMs: Math.min(fire.durationMs, TEST_FIRE_MAX_MS),
     })),
     testHome: vi.fn<ControlAdapter["testHome"]>(async () => {}),
+    parkHere: vi.fn<ControlAdapter["parkHere"]>(async () => ({ x: -150, y: -5 })),
   } satisfies ControlAdapter;
 }
 
@@ -317,6 +318,27 @@ describe("test home", () => {
     const { adapter, control } = setup();
     expect(await control.jog({ x: 1, y: 0 }, 10)).toBe(true);
     expect(adapter.jog).toHaveBeenCalledWith({ x: 1, y: 0 }, 10, control.feed);
+  });
+});
+
+describe("park position", () => {
+  it("takes the head's machine position only while connected and idle", async () => {
+    const { adapter, machine, job, control } = setup();
+    expect(control.canParkHere).toBe(true);
+    expect(await control.parkHere()).toEqual({ x: -150, y: -5 });
+    expect(adapter.parkHere).toHaveBeenCalledOnce();
+
+    job.active = true;
+    expect(control.canParkHere).toBe(false);
+    job.active = false;
+    machine.status = status({ name: "jog" });
+    expect(control.canParkHere).toBe(false);
+    machine.connected = false;
+    expect(control.canParkHere).toBe(false);
+  });
+
+  it("can't in the browser preview", async () => {
+    await expect(previewControl.parkHere()).rejects.toThrow(PREVIEW_UNAVAILABLE);
   });
 });
 

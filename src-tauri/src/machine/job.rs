@@ -178,7 +178,7 @@ pub async fn machine_run_file<R: Runtime>(
         if let Some(refusal) = checks.refusal(&acknowledged.unwrap_or_default()) {
             return Err(refusal);
         }
-        let job = Job::from_file(&checked.path)
+        let job = file_job(&checked.path, profile.as_ref())
             .map_err(|error| format!("Couldn't read {}: {error}", checked.path.display()))?;
         handle.start_job(job).map_err(|error| error.to_string())?;
         *pending = None;
@@ -251,7 +251,10 @@ pub async fn machine_run_document<R: Runtime>(
         if let Some(refusal) = checks.refusal(&acknowledged.unwrap_or_default()) {
             return Err(refusal);
         }
-        start_design(&handle, &design.job.gcode, &design.plan.name)?;
+        start_design(
+            &handle,
+            design_job(&design.job.gcode, &design.plan.name, profile.as_ref()),
+        )?;
         Ok(design.plan)
     })
     .await
@@ -287,10 +290,27 @@ fn checks<R: Runtime>(
     preflight(profile, status.as_ref(), handle.homed(), summary)
 }
 
-/// Streams a generated design's GCode as the job `name`.
-fn start_design(handle: &ConnectionHandle, gcode: &str, name: &str) -> Result<(), String> {
-    let job = Job::from_lines(name, gcode.lines());
+/// Streams a generated design's job.
+fn start_design(handle: &ConnectionHandle, job: Job) -> Result<(), String> {
     handle.start_job(job).map_err(|error| error.to_string())
+}
+
+/// A generated design's GCode as the job `name`, parking where `profile`
+/// says once it finishes.
+fn design_job(gcode: &str, name: &str, profile: Option<&MachineProfile>) -> Job {
+    Job::from_lines(name, gcode.lines()).parked(profile.and_then(MachineProfile::park))
+}
+
+/// The file at `path` as a job, parking where `profile` says once it
+/// finishes.
+fn file_job(path: &Path, profile: Option<&MachineProfile>) -> std::io::Result<Job> {
+    Ok(Job::from_file(path)?.parked(profile.and_then(MachineProfile::park)))
+}
+
+/// A frame's lines as a job. A frame never parks: the head stays where the
+/// frame left it, ready for the job.
+fn frame_job<'a>(lines: impl IntoIterator<Item = &'a str>) -> Job {
+    Job::from_lines(FRAME_JOB.to_string(), lines)
 }
 
 /// Traces the outline of the job the design would be, placed as `placement`
@@ -316,7 +336,7 @@ pub async fn machine_frame<R: Runtime>(
             shape,
         )
         .map_err(|error| error.to_string())?;
-        let job = Job::from_lines(FRAME_JOB.to_string(), framed.lines());
+        let job = frame_job(framed.lines());
         handle.start_job(job).map_err(|error| error.to_string())?;
         Ok(FRAME_JOB.to_string())
     })
@@ -416,4 +436,59 @@ fn send<R: Runtime>(
 ) -> Result<(), String> {
     let handle = handle(app)?;
     command(&handle).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use bf_core::machine::{AxisValues, Park};
+    use bf_core::project::Point;
+
+    use super::*;
+
+    fn parking_profile() -> MachineProfile {
+        MachineProfile {
+            park_position: Some(Point { x: -150.0, y: -5.0 }),
+            max_rate: AxisValues {
+                x: 6000.0,
+                y: 4000.0,
+                z: 500.0,
+            },
+            ..MachineProfile::default()
+        }
+    }
+
+    const PARKED: Park = Park {
+        position: Point { x: -150.0, y: -5.0 },
+        feed: 4000.0,
+    };
+
+    #[test]
+    fn design_jobs_park_where_the_profile_says() {
+        let profile = parking_profile();
+        let job = design_job("G0 X1\nM5", "Tag", Some(&profile));
+        assert_eq!((job.name.as_str(), job.park), ("Tag", Some(PARKED)));
+        assert_eq!(design_job("M5", "Tag", None).park, None);
+        assert_eq!(
+            design_job("M5", "Tag", Some(&MachineProfile::default())).park,
+            None,
+            "parking off"
+        );
+    }
+
+    #[test]
+    fn file_jobs_park_where_the_profile_says() {
+        let path = std::env::temp_dir().join(format!("bf-park-{}.gcode", std::process::id()));
+        std::fs::write(&path, "G1 X5 F3000\n").unwrap();
+        let profile = parking_profile();
+
+        assert_eq!(file_job(&path, Some(&profile)).unwrap().park, Some(PARKED));
+        assert_eq!(file_job(&path, None).unwrap().park, None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn frames_never_park() {
+        let job = frame_job("G0 X1\nG0 X0".lines());
+        assert_eq!((job.name.as_str(), job.park), (FRAME_JOB, None));
+    }
 }

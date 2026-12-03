@@ -63,6 +63,12 @@ airAssist: string,
  */
 userOrigin: Point | null, 
 /**
+ * Where the head moves when a job finishes, in machine coordinates
+ * (mm). `None` leaves it where the job ended. Only used once the
+ * machine has been homed on the connection.
+ */
+parkPosition: Point | null, 
+/**
  * Low-power frame: percent of full power to frame at (`M4`), up to
  * [`MAX_FRAME_POWER`]. 0 frames with the laser off.
  */

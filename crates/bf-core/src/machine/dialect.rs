@@ -1,5 +1,6 @@
 use crate::Firmware;
 use crate::gcode::{FrameProgram, JobProgram, WrittenJob, number, write_grbl, write_grbl_frame};
+use crate::project::Point;
 
 use super::MachineInfo;
 use super::overrides::{OverrideBytes, OverrideKind, grbl_override_bytes};
@@ -99,6 +100,9 @@ pub trait Dialect: Send + Sync {
 
     /// A jog to work position X0 Y0 at `feed` mm/min.
     fn jog_to_origin(&self, feed: f64) -> String;
+
+    /// A jog to `point` in machine coordinates (mm) at `feed` mm/min.
+    fn jog_to_machine(&self, point: Point, feed: f64) -> String;
 
     /// The realtime byte that stops a jog and drops the jogs queued after it.
     fn jog_cancel(&self) -> u8;
@@ -217,6 +221,17 @@ impl Dialect for Grbl {
 
     fn jog_to_origin(&self, feed: f64) -> String {
         format!("$J=G90 G21 X0 Y0 F{}", number(feed))
+    }
+
+    /// `$J=G53 G21 X-150 Y-10 F6000`: G53 makes the axis words machine
+    /// coordinates whatever the distance mode or work offset.
+    fn jog_to_machine(&self, point: Point, feed: f64) -> String {
+        format!(
+            "$J=G53 G21 X{} Y{} F{}",
+            number(point.x),
+            number(point.y),
+            number(feed)
+        )
     }
 
     fn jog_cancel(&self) -> u8 {
@@ -338,6 +353,10 @@ mod tests {
     #[test]
     fn grbl_manual_control_commands() {
         assert_eq!(Grbl.jog_to_origin(3000.0), "$J=G90 G21 X0 Y0 F3000");
+        assert_eq!(
+            Grbl.jog_to_machine(Point { x: -150.0, y: -2.5 }, 6000.0),
+            "$J=G53 G21 X-150 Y-2.5 F6000"
+        );
         assert_eq!(Grbl.jog_cancel(), 0x85);
         assert_eq!(Grbl.home(), "$H");
         assert_eq!(Grbl.unlock(), "$X");
