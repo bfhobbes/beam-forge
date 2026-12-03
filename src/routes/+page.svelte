@@ -171,7 +171,7 @@
     data-testid="editor-shell"
     class="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
   >
-    <TopBar project={project.name} />
+    <TopBar name={project.name} path={project.path} recent={project.recent} />
     <div class="flex min-h-0 flex-1">
       <ToolRail bind:tool />
       <Resizable.PaneGroup direction="horizontal" onLayoutChange={layout.save}>
