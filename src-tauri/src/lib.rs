@@ -211,6 +211,30 @@ mod ipc_tests {
     }
 
     #[test]
+    fn main_window_title_bar_controls_are_authorized() {
+        // The custom title bar (decorations off) moves, maximizes and
+        // minimizes the window itself; closing goes through `close`.
+        let (app, window) = main_window();
+        let main = app.config().app.windows.iter().find(|w| w.label == "main");
+        assert!(
+            !main.unwrap().decorations,
+            "the main window draws its own title bar"
+        );
+        for cmd in [
+            "plugin:window|minimize",
+            "plugin:window|toggle_maximize",
+            "plugin:window|internal_toggle_maximize",
+            "plugin:window|start_dragging",
+            "plugin:window|is_maximized",
+            "plugin:window|close",
+        ] {
+            let url = window.url().unwrap();
+            let response = get_ipc_response(&window, request(cmd, url, json!({ "label": "main" })));
+            assert!(response.is_ok(), "{cmd} must be authorized: {response:?}");
+        }
+    }
+
+    #[test]
     fn app_info_round_trips_typed_core_details() {
         let (_app, window) = main_window();
         let url = window.url().unwrap();
