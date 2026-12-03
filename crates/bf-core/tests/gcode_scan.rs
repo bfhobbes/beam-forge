@@ -4,8 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bf_core::gcode::{JobSummary, scan};
+use std::f64::consts::TAU;
+
+use bf_core::gcode::{JobSummary, ScannedFile, convex_hull, scan};
 use bf_core::machine::{BedSize, CheckLevel, MachineProfile, check_bounds, check_constant_power};
+use bf_core::project::Point;
 use bf_sim::Profile;
 
 fn fixtures() -> PathBuf {
@@ -128,6 +131,43 @@ fn a_g92_file_reports_unknown_bounds_and_the_bounds_check_warns() {
         detail.starts_with("Couldn't check bounds: the file uses G92 (line 4)."),
         "{detail}"
     );
+}
+
+#[test]
+fn a_current_position_file_is_start_relative_and_its_hull_hugs_the_arc() {
+    let file = ScannedFile::scan(
+        &read(&fixtures().join("scan-start-relative.gcode")),
+        &profile(),
+    );
+    assert_eq!(file.summary.unknown_bounds, None);
+    assert!(file.start_relative());
+    // The half circle round (20, 30), radius 10, reaches y = 40.
+    assert_bounds(&file.summary, (0.0, 0.0), (30.0, 40.0));
+    let p = |x: f64, y: f64| Point { x, y };
+    let mut positions = vec![p(10.0, 10.0), p(30.0, 10.0), p(30.0, 30.0)];
+    for step in 0..=18 {
+        let angle = f64::from(step) * TAU / 36.0;
+        positions.push(p(20.0 + 10.0 * angle.cos(), 30.0 + 10.0 * angle.sin()));
+    }
+    positions.extend([p(10.0, 10.0), p(0.0, 0.0)]);
+    let round = |points: Vec<Point>| -> Vec<(i64, i64)> {
+        points
+            .into_iter()
+            .map(|q| ((q.x * 1e6).round() as i64, (q.y * 1e6).round() as i64))
+            .collect()
+    };
+    let head = p(100.0, 50.0);
+    let moved: Vec<Point> = positions
+        .iter()
+        .map(|q| p(q.x + head.x, q.y + head.y))
+        .collect();
+    assert_eq!(
+        round(convex_hull(file.outline.points(head))),
+        round(convex_hull(moved))
+    );
+    let placed = file.placed(Some(head), &profile());
+    assert_bounds(&placed, (100.0, 50.0), (130.0, 90.0));
+    assert!(placed.inside_bed);
 }
 
 /// Every fixture the scanner can bound, run on the simulated diode laser:

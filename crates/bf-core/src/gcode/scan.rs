@@ -11,9 +11,17 @@
 //! are (`0..width`, `0..height`). Where the head is before the file runs is
 //! unknown, so an axis counts towards the bounds once the file has put it
 //! somewhere; an axis the file never moves stays where the head already is.
-//! Constructs that move the work coordinates or the head in ways the scanner
-//! doesn't follow (`G92`, `G53`, `G28`, ...) set
-//! [`JobSummary::unknown_bounds`] instead of claiming the file fits.
+//! A file that moves relative to wherever the head starts (`G91` before any
+//! absolute move, as LightBurn's "current position" output does) is
+//! start-relative ([`JobSummary::start_relative`]): its moves are kept
+//! relative to the start, and [`ScannedFile::placed`] places them once the
+//! head's position is known. Constructs that move the work coordinates or
+//! the head in ways the scanner doesn't follow (`G92`, `G53`, `G28`, ...)
+//! set [`JobSummary::unknown_bounds`] instead of claiming the file fits.
+//!
+//! Besides the bounds, the scan keeps a [`FileOutline`]: the convex hull of
+//! every position the head moves to (arcs sampled every 10°), which a file's
+//! frame traces.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::io::{self, BufRead};
@@ -21,7 +29,7 @@ use std::io::{self, BufRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{JobBounds, JobSummary, bed_warning};
+use super::{JobBounds, JobSummary, StartRelative, bed_warning, convex_hull, grbl::number};
 use crate::machine::{MachineProfile, job_line};
 use crate::project::Point;
 
@@ -42,23 +50,157 @@ pub struct UnknownBounds {
     pub line: u32,
 }
 
+/// Arcs are sampled at least this often for the outline, radians (10°).
+const ARC_SAMPLE: f64 = TAU / 36.0;
+
+/// Each part of the outline is compacted to its convex hull once it holds
+/// this many points, so a large file's outline stays small.
+const COMPACT_AT: usize = 4096;
+
 /// Summarises `gcode` for `profile`'s bed. See the module docs.
 pub fn scan(gcode: &str, profile: &MachineProfile) -> JobSummary {
-    let mut scanner = Scanner::new();
-    for (index, line) in gcode.lines().enumerate() {
-        scanner.line(line_number(index), line);
-    }
-    scanner.finish(profile)
+    ScannedFile::scan(gcode, profile).summary
 }
 
 /// [`scan`], reading the file a line at a time so a large raster job never
 /// sits in memory.
 pub fn scan_reader(reader: impl BufRead, profile: &MachineProfile) -> io::Result<JobSummary> {
-    let mut scanner = Scanner::new();
-    for (index, line) in reader.lines().enumerate() {
-        scanner.line(line_number(index), &line?);
+    Ok(ScannedFile::read(reader, profile)?.summary)
+}
+
+/// A scanned file: its summary, and the outline its frame traces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScannedFile {
+    /// For a start-relative file, as if the head started at work 0, 0 and
+    /// with the bounds unchecked: see [`ScannedFile::placed`].
+    pub summary: JobSummary,
+    pub outline: FileOutline,
+}
+
+impl ScannedFile {
+    /// Scans `gcode` for `profile`'s bed. See the module docs.
+    pub fn scan(gcode: &str, profile: &MachineProfile) -> ScannedFile {
+        let mut scanner = Scanner::new();
+        for (index, line) in gcode.lines().enumerate() {
+            scanner.line(line_number(index), line);
+        }
+        scanner.finish(profile)
     }
-    Ok(scanner.finish(profile))
+
+    /// [`ScannedFile::scan`], a line at a time.
+    pub fn read(reader: impl BufRead, profile: &MachineProfile) -> io::Result<ScannedFile> {
+        let mut scanner = Scanner::new();
+        for (index, line) in reader.lines().enumerate() {
+            scanner.line(line_number(index), &line?);
+        }
+        Ok(scanner.finish(profile))
+    }
+
+    /// True when the file starts wherever the head is, so where it goes
+    /// depends on the head's position.
+    pub fn start_relative(&self) -> bool {
+        self.summary.start_relative.is_some()
+    }
+
+    /// The summary with the file placed where it will run: a start-relative
+    /// file from `head` (the head's work position), checked against
+    /// `profile`'s bed. Without a position a start-relative file's bounds
+    /// stay unchecked; any other file's summary is as scanned.
+    pub fn placed(&self, head: Option<Point>, profile: &MachineProfile) -> JobSummary {
+        let mut summary = self.summary.clone();
+        let Some(head) = head else { return summary };
+        if !self.start_relative() || summary.unknown_bounds.is_some() {
+            return summary;
+        }
+        summary.bounds = self.outline.bounds(head).unwrap_or(JobBounds {
+            min: head,
+            max: head,
+        });
+        summary.warning = bed_warning(&summary.bounds, profile).map(|warning| {
+            format!(
+                "{warning} The file runs from where the head is now (X{} Y{}).",
+                number(head.x),
+                number(head.y)
+            )
+        });
+        summary.inside_bed = summary.warning.is_none();
+        summary.start_relative = Some(StartRelative { head: Some(head) });
+        summary
+    }
+}
+
+/// Where a scanned file's head goes, kept small: the range of each axis and
+/// the convex hull of every position, with what the file places relative to
+/// the head's start kept apart from what it places absolutely.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FileOutline {
+    /// Per axis, the range of absolute positions, then of start-relative
+    /// ones; only for axes the file names.
+    ranges: [[Option<(f64, f64)>; 2]; 2],
+    /// Positions by which axes are start-relative (bit 0: X, bit 1: Y),
+    /// compacted to their convex hull now and then. An axis the file hasn't
+    /// named yet is start-relative at 0: the head hasn't moved along it.
+    points: [Vec<Point>; 4],
+}
+
+impl FileOutline {
+    /// Everywhere the head goes with the start at `head`: every position, or
+    /// fewer points with the same convex hull.
+    pub fn points(&self, head: Point) -> impl Iterator<Item = Point> + '_ {
+        self.points
+            .iter()
+            .enumerate()
+            .flat_map(move |(kind, points)| {
+                let offset = Point {
+                    x: if kind & 1 != 0 { head.x } else { 0.0 },
+                    y: if kind & 2 != 0 { head.y } else { 0.0 },
+                };
+                points.iter().map(move |p| Point {
+                    x: p.x + offset.x,
+                    y: p.y + offset.y,
+                })
+            })
+    }
+
+    /// The bounds over the axes the file names, with the start at `head`;
+    /// an axis it never names is at `head`. `None` if it names neither.
+    pub fn bounds(&self, head: Point) -> Option<JobBounds> {
+        let axis = |axis: usize, at: f64| {
+            let [absolute, relative] = self.ranges[axis];
+            let relative = relative.map(|(lo, hi)| (lo + at, hi + at));
+            match (absolute, relative) {
+                (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+                (range, None) | (None, range) => range,
+            }
+        };
+        let (x, y) = (axis(0, head.x), axis(1, head.y));
+        if x.is_none() && y.is_none() {
+            return None;
+        }
+        let [x, y] = [(x, head.x), (y, head.y)].map(|(range, at)| range.unwrap_or((at, at)));
+        Some(JobBounds {
+            min: Point { x: x.0, y: y.0 },
+            max: Point { x: x.1, y: y.1 },
+        })
+    }
+
+    /// Whether any position depends on where the head starts.
+    pub fn uses_head(&self) -> bool {
+        self.points[1..].iter().any(|points| !points.is_empty())
+    }
+
+    fn add(&mut self, kind: usize, point: Point) {
+        let points = &mut self.points[kind];
+        points.push(point);
+        if points.len() >= COMPACT_AT {
+            *points = convex_hull(points.drain(..));
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.points.iter().map(Vec::len).sum()
+    }
 }
 
 fn line_number(index: usize) -> u32 {
@@ -144,9 +286,27 @@ struct Block {
     program_end: bool,
 }
 
+/// Where the head is along an axis: absolutely, or relative to where it
+/// started.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Coord {
+    value: f64,
+    relative: bool,
+}
+
+impl Coord {
+    const START: Coord = Coord {
+        value: 0.0,
+        relative: true,
+    };
+}
+
 struct Scanner {
-    /// Work position, per axis, once the file has put the head somewhere.
-    position: [Option<f64>; 2],
+    /// Work position, per axis; `None` once the file has moved it somewhere
+    /// the scanner can't follow.
+    position: [Option<Coord>; 2],
+    /// Axes the file has moved along.
+    named: [bool; 2],
     motion: Motion,
     relative: bool,
     inches: bool,
@@ -159,8 +319,7 @@ struct Scanner {
     commands: u32,
     cut_length: f64,
     travel_length: f64,
-    /// Range of each axis over every position moved to.
-    range: [Option<(f64, f64)>; 2],
+    outline: FileOutline,
     unknown: Option<UnknownBounds>,
     constant_power_line: Option<u32>,
 }
@@ -170,7 +329,8 @@ impl Scanner {
     /// starts from.
     fn new() -> Self {
         Scanner {
-            position: [None; 2],
+            position: [Some(Coord::START); 2],
+            named: [false; 2],
             motion: Motion::Rapid,
             relative: false,
             inches: false,
@@ -181,7 +341,7 @@ impl Scanner {
             commands: 0,
             cut_length: 0.0,
             travel_length: 0.0,
-            range: [None; 2],
+            outline: FileOutline::default(),
             unknown: None,
             constant_power_line: None,
         }
@@ -289,8 +449,11 @@ impl Scanner {
                 // after it still measure the right lengths.
                 self.unknown(number, "G92");
                 for (position, axis) in self.position.iter_mut().zip(axes) {
-                    if axis.is_some() {
-                        *position = axis;
+                    if let Some(value) = axis {
+                        *position = Some(Coord {
+                            value,
+                            relative: false,
+                        });
                     }
                 }
             }
@@ -334,33 +497,40 @@ impl Scanner {
         offsets: [Option<f64>; 2],
         radius: Option<f64>,
     ) {
+        if self.motion == Motion::Cancelled {
+            return;
+        }
         let from = self.position;
         let mut target = from;
         for (axis, value) in axes.into_iter().enumerate() {
             let Some(value) = value else { continue };
+            self.named[axis] = true;
             target[axis] = if self.relative {
-                match from[axis] {
-                    Some(at) => Some(at + value),
-                    None => {
-                        self.unknown(number, "G91 from wherever the head starts");
-                        None
-                    }
-                }
+                from[axis].map(|at| Coord {
+                    value: at.value + value,
+                    ..at
+                })
             } else {
-                Some(value)
+                Some(Coord {
+                    value,
+                    relative: false,
+                })
             };
         }
         let lit = self.spindle != Spindle::Off && self.power > 0.0;
         match self.motion {
             Motion::Cancelled => return,
             Motion::Rapid | Motion::Linear => {
-                let moves = (0..2).any(|axis| {
-                    axes[axis].is_some() && (from[axis].is_none() || from[axis] != target[axis])
-                });
-                // Axes this move doesn't name stay put, known or not.
+                let moves = (0..2).any(|axis| axes[axis].is_some() && from[axis] != target[axis]);
+                // Axes this move doesn't name stay put, known or not. From
+                // an unknown start to an absolute position, the length is
+                // unknown.
                 let length = (0..2)
                     .filter(|&axis| axes[axis].is_some())
-                    .map(|axis| Some(target[axis]? - from[axis]?))
+                    .map(|axis| match (from[axis], target[axis]) {
+                        (Some(a), Some(b)) if a.relative == b.relative => Some(b.value - a.value),
+                        _ => None,
+                    })
                     .try_fold(0.0, |sum, d: Option<f64>| d.map(|d| sum + d * d))
                     .map(f64::sqrt);
                 self.add_length(length.unwrap_or(0.0), self.motion == Motion::Linear && lit);
@@ -373,14 +543,25 @@ impl Scanner {
                 let clockwise = self.motion == Motion::Clockwise;
                 if self.plane != 17 {
                     self.unknown(number, format!("arcs in the G{} plane", self.plane));
-                } else if let ([Some(x0), Some(y0)], [Some(x1), Some(y1)]) = (from, target) {
-                    let start = Point { x: x0, y: y0 };
-                    let end = Point { x: x1, y: y1 };
+                } else if let ([Some(x0), Some(y0)], [Some(x1), Some(y1)]) = (from, target)
+                    && x0.relative == x1.relative
+                    && y0.relative == y1.relative
+                {
+                    // Both ends are measured from the same place, so the
+                    // arc's shape is known even if where it is isn't.
+                    let start = Point {
+                        x: x0.value,
+                        y: y0.value,
+                    };
+                    let end = Point {
+                        x: x1.value,
+                        y: y1.value,
+                    };
                     let center = match radius {
                         Some(r) => radius_center(start, end, r, clockwise),
                         None => Some(Point {
-                            x: x0 + offsets[0].unwrap_or(0.0),
-                            y: y0 + offsets[1].unwrap_or(0.0),
+                            x: start.x + offsets[0].unwrap_or(0.0),
+                            y: start.y + offsets[1].unwrap_or(0.0),
                         }),
                     };
                     // GRBL rejects an arc it can't fit, so the head stays.
@@ -388,8 +569,17 @@ impl Scanner {
                     let arc = Arc::new(start, end, center, clockwise);
                     self.add_length(arc.length(), lit);
                     self.cutting(number, lit);
-                    for point in arc.extremes() {
-                        self.include([Some(point.x), Some(point.y)]);
+                    for point in arc.extremes().into_iter().chain(arc.samples()) {
+                        self.include([
+                            Some(Coord {
+                                value: point.x,
+                                ..x1
+                            }),
+                            Some(Coord {
+                                value: point.y,
+                                ..y1
+                            }),
+                        ]);
                     }
                 } else {
                     let name = if clockwise { "G2" } else { "G3" };
@@ -417,45 +607,71 @@ impl Scanner {
         }
     }
 
-    /// Widens the bounds to the axes of `point` that are known.
-    fn include(&mut self, point: [Option<f64>; 2]) {
-        for (range, value) in self.range.iter_mut().zip(point) {
-            if let Some(v) = value {
-                *range = Some(match *range {
-                    None => (v, v),
-                    Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                });
-            }
+    /// Widens the bounds to the named axes of `point` that are known, and
+    /// adds it to the outline if both axes are known.
+    fn include(&mut self, point: [Option<Coord>; 2]) {
+        for (axis, coord) in point.iter().enumerate() {
+            let (Some(coord), true) = (coord, self.named[axis]) else {
+                continue;
+            };
+            let range = &mut self.outline.ranges[axis][usize::from(coord.relative)];
+            let v = coord.value;
+            *range = Some(match *range {
+                None => (v, v),
+                Some((lo, hi)) => (lo.min(v), hi.max(v)),
+            });
+        }
+        if let [Some(x), Some(y)] = point {
+            let kind = usize::from(x.relative) | usize::from(y.relative) << 1;
+            self.outline.add(
+                kind,
+                Point {
+                    x: x.value,
+                    y: y.value,
+                },
+            );
         }
     }
 
-    fn finish(self, profile: &MachineProfile) -> JobSummary {
-        let [x, y] = self.range.map(|range| range.unwrap_or((0.0, 0.0)));
-        let bounds = JobBounds {
-            min: Point { x: x.0, y: y.0 },
-            max: Point { x: x.1, y: y.1 },
-        };
+    fn finish(self, profile: &MachineProfile) -> ScannedFile {
+        let start_relative = self.outline.ranges.iter().any(|axis| axis[1].is_some());
+        // As if the head started at work 0, 0.
+        let origin = Point { x: 0.0, y: 0.0 };
+        let bounds = self.outline.bounds(origin).unwrap_or(JobBounds {
+            min: origin,
+            max: origin,
+        });
         let warning = match &self.unknown {
             Some(unknown) => Some(format!(
                 "Couldn't check bounds: the file uses {} (line {}). Make sure the job fits on \
                  the bed before running it.",
                 unknown.construct, unknown.line
             )),
+            None if start_relative => Some(HEAD_UNKNOWN.to_string()),
             None => bed_warning(&bounds, profile),
         };
-        JobSummary {
-            bounds,
-            inside_bed: warning.is_none(),
-            warning,
-            lines: self.commands,
-            cut_length: self.cut_length,
-            travel_length: self.travel_length,
-            constant_power_layers: Vec::new(),
-            constant_power_line: self.constant_power_line,
-            unknown_bounds: self.unknown,
+        ScannedFile {
+            summary: JobSummary {
+                bounds,
+                inside_bed: warning.is_none(),
+                warning,
+                lines: self.commands,
+                cut_length: self.cut_length,
+                travel_length: self.travel_length,
+                constant_power_layers: Vec::new(),
+                constant_power_line: self.constant_power_line,
+                unknown_bounds: self.unknown,
+                start_relative: start_relative.then_some(StartRelative { head: None }),
+            },
+            outline: self.outline,
         }
     }
 }
+
+/// Why a start-relative file's bounds can't be checked before the head's
+/// position is known.
+pub const HEAD_UNKNOWN: &str = "Couldn't check bounds: the file starts wherever the head is, and its position isn't \
+     known yet.";
 
 /// The center of an `R` arc from `start` to `end`, as GRBL picks it: a
 /// negative radius takes the longer way round. `None` if the ends are too
@@ -514,6 +730,18 @@ impl Arc {
 
     fn length(&self) -> f64 {
         self.radius * self.sweep.abs()
+    }
+
+    /// Points along the arc at most [`ARC_SAMPLE`] apart, between its ends.
+    fn samples(&self) -> impl Iterator<Item = Point> + '_ {
+        let steps = (self.sweep.abs() / ARC_SAMPLE).ceil().max(1.0) as u32;
+        (1..steps).map(move |step| {
+            let angle = self.start_angle + self.sweep * f64::from(step) / f64::from(steps);
+            Point {
+                x: self.center.x + self.radius * angle.cos(),
+                y: self.center.y + self.radius * angle.sin(),
+            }
+        })
     }
 
     /// The end, and the arc's leftmost, rightmost, lowest and highest points
@@ -606,14 +834,183 @@ mod tests {
         assert_eq!(s.unknown_bounds, None);
     }
 
+    fn p(x: f64, y: f64) -> Point {
+        Point { x, y }
+    }
+
+    fn rounded(points: impl IntoIterator<Item = Point>) -> Vec<(f64, f64)> {
+        points
+            .into_iter()
+            .map(|q| ((q.x * 1e6).round() / 1e6, (q.y * 1e6).round() / 1e6))
+            .collect()
+    }
+
     #[test]
-    fn relative_moves_from_wherever_the_head_starts_are_unknown() {
-        assert_eq!(
-            unknown("G21\nG91\nG1 X10 Y10\n"),
-            Some(("G91 from wherever the head starts".into(), 3))
+    fn an_all_g91_file_is_start_relative_with_bounds_from_the_start() {
+        let file = ScannedFile::scan(
+            "G21
+G91
+G0 X10 Y5
+M4 S100
+G1 X20
+G1 Y15
+G1 X-20
+G1 Y-15
+M5
+",
+            &profile(),
         );
-        // Once an axis is placed, relative moves along it are fine.
-        assert_eq!(unknown("G0 X10\nG91 G0 X5\n"), None);
+        let s = &file.summary;
+        assert_eq!(s.unknown_bounds, None);
+        assert_eq!(s.start_relative, Some(StartRelative { head: None }));
+        assert_eq!(bounds(s), [10.0, 5.0, 30.0, 20.0]);
+        assert!((s.cut_length - 70.0).abs() < 1e-9);
+        assert!((s.travel_length - 125f64.sqrt()).abs() < 1e-9);
+        // Unplaced, the bounds can't be checked.
+        assert!(!s.inside_bed);
+        assert_eq!(s.warning.as_deref(), Some(HEAD_UNKNOWN));
+        let check = check_bounds(s);
+        assert_eq!(check.level, CheckLevel::Warn);
+        assert_eq!(check.title, "Couldn't check bounds");
+        assert_eq!(
+            check.detail.as_deref(),
+            Some(
+                "Couldn't check bounds: the file starts wherever the head is, and its position isn't known yet."
+            )
+        );
+        // Placed from the head, it is checked against the bed.
+        let placed = file.placed(Some(p(50.0, 50.0)), &profile());
+        assert_eq!(bounds(&placed), [60.0, 55.0, 80.0, 70.0]);
+        assert!(placed.inside_bed);
+        assert_eq!(
+            placed.start_relative,
+            Some(StartRelative {
+                head: Some(p(50.0, 50.0))
+            })
+        );
+        assert_eq!(check_bounds(&placed).level, CheckLevel::Pass);
+        let off = file.placed(Some(p(80.0, 50.0)), &profile());
+        assert!(!off.inside_bed);
+        assert_eq!(
+            off.warning.as_deref(),
+            Some(
+                "The job goes up to 10 mm outside the 100 × 100 mm bed. The file runs from where the head is now (X80 Y50)."
+            )
+        );
+        assert_eq!(check_bounds(&off).title, "Job leaves the bed");
+        // Without a position it stays unchecked.
+        assert_eq!(file.placed(None, &profile()), file.summary);
+    }
+
+    #[test]
+    fn relative_arcs_from_the_start_are_start_relative() {
+        let file = ScannedFile::scan(
+            "G91
+G2 X20 Y0 I10 J0
+",
+            &profile(),
+        );
+        assert_eq!(file.summary.unknown_bounds, None);
+        assert!(file.start_relative());
+        assert_eq!(bounds(&file.summary), [0.0, 0.0, 20.0, 10.0]);
+        let placed = file.placed(Some(p(10.0, 10.0)), &profile());
+        assert_eq!(bounds(&placed), [10.0, 10.0, 30.0, 20.0]);
+        // An absolute arc from an unknown start can't be placed at all.
+        assert_eq!(
+            unknown(
+                "G2 X20 Y0 I10 J0
+"
+            ),
+            Some(("G2 from wherever the head starts".into(), 1))
+        );
+    }
+
+    #[test]
+    fn a_relative_start_then_absolute_moves_keeps_both_parts() {
+        let file = ScannedFile::scan(
+            "G91
+G0 X10 Y10
+G90
+G0 X50 Y50
+G1 X60
+",
+            &profile(),
+        );
+        assert_eq!(file.summary.unknown_bounds, None);
+        assert!(file.start_relative());
+        let placed = file.placed(Some(p(5.0, 70.0)), &profile());
+        // (15, 80) from the head, then (50, 50) and (60, 50) where the file says.
+        assert_eq!(bounds(&placed), [15.0, 50.0, 60.0, 80.0]);
+        assert_eq!(
+            rounded(convex_hull(file.outline.points(p(5.0, 70.0)))),
+            [(15.0, 80.0), (50.0, 50.0), (60.0, 50.0)]
+        );
+        // Once an axis is placed, relative moves along it are absolute.
+        assert!(
+            !ScannedFile::scan(
+                "G0 X10 Y10
+G91 G0 X5
+",
+                &profile()
+            )
+            .start_relative()
+        );
+    }
+
+    #[test]
+    fn hull_points_are_every_position_with_arcs_sampled() {
+        let file = ScannedFile::scan(
+            "G0 X10 Y10
+G1 X40
+G3 X40 Y30 I0 J10
+G1 X10
+G1 Y20
+G0 X20 Y20
+",
+            &profile(),
+        );
+        assert!(!file.start_relative());
+        let at = p(0.0, 0.0);
+        // The half circle round (40, 20) on the right, every 10° or closer.
+        let mut positions = vec![p(10.0, 10.0), p(40.0, 10.0), p(40.0, 30.0)];
+        for step in 0..=18 {
+            let angle = -FRAC_PI_2 + f64::from(step) * TAU / 36.0;
+            positions.push(p(40.0 + 10.0 * angle.cos(), 20.0 + 10.0 * angle.sin()));
+        }
+        positions.extend([p(10.0, 30.0), p(10.0, 20.0), p(20.0, 20.0)]);
+        assert_eq!(
+            rounded(convex_hull(file.outline.points(at))),
+            rounded(convex_hull(positions))
+        );
+        assert_eq!(bounds(&file.summary), [10.0, 10.0, 50.0, 30.0]);
+    }
+
+    #[test]
+    fn the_outline_stays_small_on_a_large_file() {
+        let mut gcode = String::from(
+            "G0 X0 Y0
+M4 S100
+",
+        );
+        for line in 0..100_000 {
+            let x = f64::from(line % 1000) / 10.0;
+            let y = f64::from(line / 1000);
+            gcode.push_str(&format!(
+                "G1 X{x} Y{y}
+"
+            ));
+        }
+        let file = ScannedFile::scan(&gcode, &profile());
+        assert!(
+            file.outline.len() < 2 * COMPACT_AT,
+            "{}",
+            file.outline.len()
+        );
+        assert_eq!(bounds(&file.summary), [0.0, 0.0, 99.9, 99.0]);
+        assert_eq!(
+            rounded(convex_hull(file.outline.points(p(0.0, 0.0)))),
+            [(0.0, 0.0), (99.9, 0.0), (99.9, 99.0), (0.0, 99.0)]
+        );
     }
 
     #[test]

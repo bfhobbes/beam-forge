@@ -3,7 +3,9 @@
 //!
 //! [`frame`] places the job exactly as [`super::generate`] does (same start
 //! from, job origin and origin corner), then traces its bounding box or, for
-//! a rubber-band frame, the convex hull of everywhere the head goes. The
+//! a rubber-band frame, the convex hull of everywhere the head goes.
+//! [`frame_file`] does the same for a scanned GCode file, from its
+//! [`FileOutline`](super::FileOutline). The
 //! laser is off throughout unless the profile turns on a low-power frame
 //! (`M4` at [`MachineProfile::frame_power`] percent, at most
 //! [`MAX_FRAME_POWER`]). Either way it ends with `M5`.
@@ -12,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
-    GcodeError, JobBounds, JobPlacement, PlacedJob, StartFrom, command_lines, grbl::number,
+    GcodeError, JobBounds, JobPlacement, PlacedJob, ScannedFile, StartFrom, bed_warning,
+    command_lines, dialect_for, grbl::number,
 };
-use crate::machine::MachineProfile;
+use crate::machine::{Dialect, MachineProfile};
 use crate::project::{DesignDocument, Point};
 
 /// Frame feed rate, mm/min.
@@ -92,9 +95,121 @@ pub fn frame(
     shape: FrameShape,
 ) -> Result<GeneratedFrame, GcodeError> {
     let placed = PlacedJob::new(document, profile, placement, current)?;
+    let park = match placement.start_from {
+        StartFrom::Absolute => None,
+        StartFrom::CurrentPosition | StartFrom::UserOrigin => Some(placed.plan.start),
+    };
+    let mut header = vec!["Beam Forge frame".to_string()];
+    header.extend(placed.header());
+    Ok(trace(
+        placed.dialect,
+        profile,
+        shape,
+        header,
+        placed.bounds,
+        placed.points(),
+        park,
+        placed.warning.clone(),
+    ))
+}
+
+/// GCode that traces `shape` around a scanned GCode file: its bounding box,
+/// or the convex hull of everywhere its head goes. A file that starts
+/// wherever the head is (see [`ScannedFile::start_relative`]) is traced
+/// around `head`, the head's work position, and the head returns there
+/// afterwards so the file can start from it. Refuses a file whose bounds
+/// couldn't be worked out, saying why.
+pub fn frame_file(
+    file: &ScannedFile,
+    profile: &MachineProfile,
+    head: Option<Point>,
+    shape: FrameShape,
+) -> Result<GeneratedFrame, GcodeError> {
+    if let Some(reason) = file_frame_refusal(file) {
+        return Err(GcodeError(reason));
+    }
+    let start_relative = file.start_relative();
+    let at = match head {
+        Some(head) => head,
+        None if start_relative => {
+            return Err(GcodeError(
+                "Can't frame the file: it starts wherever the head is, and the head's position \
+                 isn't known yet."
+                    .to_string(),
+            ));
+        }
+        // An axis the file never names stays where the head is; with no
+        // position yet, trace it at 0.
+        None => Point { x: 0.0, y: 0.0 },
+    };
+    let points: Vec<Point> = file.outline.points(at).collect();
+    let bounds = JobBounds::around(points.iter().copied()).ok_or_else(|| {
+        GcodeError("There is nothing to frame: the file doesn't move the head.".to_string())
+    })?;
+    let warning = bed_warning(&bounds, profile);
+    let mut header = vec![
+        "Beam Forge frame".to_string(),
+        if start_relative {
+            format!(
+                "Start from: where the head is, X{} Y{}",
+                number(at.x),
+                number(at.y)
+            )
+        } else {
+            "Start from: the file's coordinates".to_string()
+        },
+        format!(
+            "Bounds: X{} Y{} to X{} Y{}",
+            number(bounds.min.x),
+            number(bounds.min.y),
+            number(bounds.max.x),
+            number(bounds.max.y)
+        ),
+    ];
+    if let Some(warning) = &warning {
+        header.push(format!("Warning: {warning}"));
+    }
+    let park = (file.outline.uses_head() && head.is_some()).then_some(at);
+    Ok(trace(
+        dialect_for(profile)?,
+        profile,
+        shape,
+        header,
+        bounds,
+        points,
+        park,
+        warning,
+    ))
+}
+
+/// Why a scanned file can't be framed whatever the head's position, if it
+/// can't: the scanner couldn't work out where it goes.
+pub fn file_frame_refusal(file: &ScannedFile) -> Option<String> {
+    file.summary.unknown_bounds.as_ref().map(|unknown| {
+        format!(
+            "Can't frame the file: it uses {} (line {}), so where it goes isn't known.",
+            unknown.construct, unknown.line
+        )
+    })
+}
+
+/// The frame of a job with `bounds` whose head goes to `points`, written in
+/// `dialect` at the profile's frame power. `header` comes first; the line
+/// saying how the laser runs is added to it.
+#[allow(clippy::too_many_arguments)]
+fn trace(
+    dialect: &dyn Dialect,
+    profile: &MachineProfile,
+    shape: FrameShape,
+    mut header: Vec<String>,
+    bounds: JobBounds,
+    points: impl IntoIterator<Item = Point>,
+    park: Option<Point>,
+    warning: Option<String>,
+) -> GeneratedFrame {
     let mut path = match shape {
         FrameShape::Box => {
-            let JobBounds { min, max } = placed.bounds;
+            let JobBounds { min, max } = bounds;
             vec![
                 min,
                 Point { x: max.x, y: min.y },
@@ -102,14 +217,14 @@ pub fn frame(
                 Point { x: min.x, y: max.y },
             ]
         }
-        FrameShape::RubberBand => convex_hull(placed.points()),
+        FrameShape::RubberBand => convex_hull(points),
     };
-    path.push(path[0]);
+    if let Some(&first) = path.first() {
+        path.push(first);
+    }
 
     let percent = profile.frame_power.clamp(0.0, MAX_FRAME_POWER);
     let power = (percent > 0.0).then(|| percent / 100.0 * profile.max_spindle);
-    let mut header = vec!["Beam Forge frame".to_string()];
-    header.extend(placed.header());
     header.push(match power {
         None => format!("Frame: {}, laser off", shape.label()),
         Some(s) => format!(
@@ -119,24 +234,20 @@ pub fn frame(
             number(s)
         ),
     });
-    let park = match placement.start_from {
-        StartFrom::Absolute => None,
-        StartFrom::CurrentPosition | StartFrom::UserOrigin => Some(placed.plan.start),
-    };
-    let gcode = placed.dialect.write_frame(&FrameProgram {
+    let gcode = dialect.write_frame(&FrameProgram {
         header: &header,
         path: &path,
         park,
         power,
         speed: FRAME_SPEED,
     });
-    Ok(GeneratedFrame {
+    GeneratedFrame {
         lines: command_lines(&gcode),
         gcode,
         path,
-        bounds: placed.bounds,
-        warning: placed.warning,
-    })
+        bounds,
+        warning,
+    }
 }
 
 /// The convex hull of `points`, counter-clockwise from the leftmost (then

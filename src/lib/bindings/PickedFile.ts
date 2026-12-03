@@ -8,4 +8,9 @@ export type PickedFile = {
 /**
  * The file's name, which the job runs under.
  */
-name: string, preflight: Preflight, };
+name: string, preflight: Preflight, 
+/**
+ * Why the file can't be framed wherever the head is, e.g. it uses
+ * `G92`; `None` if it can.
+ */
+frameRefusal: string | null, };

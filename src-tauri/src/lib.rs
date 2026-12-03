@@ -84,6 +84,7 @@ fn commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> 
             machine::job::machine_preflight,
             machine::job::machine_run_document,
             machine::job::machine_frame,
+            machine::job::machine_frame_file,
             machine::job::machine_job,
             machine::job::machine_job_pause,
             machine::job::machine_job_resume,
@@ -1290,6 +1291,177 @@ EOF
         assert_eq!(run(json!([])).unwrap(), "edited.gcode");
         finished("edited.gcode");
         assert!(received().contains("G1 X190"));
+
+        call(&window, "machine_disconnect", json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Framing a picked file: an absolute file traces where it says (box,
+    /// then rubber band), a file relative to the head's start traces around
+    /// where the head is and returns there, a file that would leave the bed
+    /// from where the head now is gets the bounds warning at run time, and a
+    /// `G92` file is refused.
+    #[test]
+    fn frames_a_picked_file_on_the_simulator() {
+        use std::time::{Duration, Instant};
+        use tauri::Manager;
+
+        let (app, window) = main_window();
+        let (port, sim) = serve_shared_simulator(bf_sim::Profile::diode_laser());
+        call(
+            &window,
+            "machine_connect",
+            json!({ "port": tcp_port(port) }),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("bf-ipc-frame-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Framed at low power, so the simulator's burn trace shows the outline.
+        let mut profile = laser_profile();
+        profile["framePower"] = json!(1.0);
+        let pick = |name: &str, gcode: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, gcode).unwrap();
+            app.state::<machine::job::JobPicker>().pick(path);
+            call(&window, "machine_pick_file", json!({ "profile": profile })).unwrap()
+        };
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // The app's latest report puts the head at x, y, idle.
+        let (app_ref, sim_ref) = (&app, &sim);
+        let head_at = |x: f64, y: f64| {
+            let (app, sim) = (app_ref, sim_ref);
+            move || {
+                machine::Machine::work_position(app.handle()).is_some_and(|p| p.x == x && p.y == y)
+                    && sim.lock().unwrap().state() == bf_sim::MachineState::Idle
+            }
+        };
+        // Frames the picked file, once the machine is ready, and returns
+        // where each traced line ended.
+        let frame = |shape: &str, lines: usize| {
+            sim.lock().unwrap().take_trace();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let body = json!({ "profile": profile, "shape": shape });
+            while let Err(error) = call(&window, "machine_frame_file", body.clone()) {
+                assert!(Instant::now() < deadline, "{error}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            wait("framed", &|| {
+                let sim = sim.lock().unwrap();
+                sim.state() == bf_sim::MachineState::Idle
+                    && sim.laser_power() == 0.0
+                    && burns(&sim).len() == lines
+            });
+            let ends: Vec<[f64; 2]> = burns(&sim.lock().unwrap())
+                .iter()
+                .map(|burn| burn.1)
+                .collect();
+            ends
+        };
+        let jog = |x: f64, y: f64| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for (direction, distance) in [
+                (json!({ "x": 1, "y": 0 }), x),
+                (json!({ "x": 0, "y": 1 }), y),
+            ] {
+                if distance == 0.0 {
+                    continue;
+                }
+                let body = json!({ "direction": direction, "distance": distance, "feed": 3000.0 });
+                while let Err(error) = call(&window, "machine_jog", body.clone()) {
+                    assert!(Instant::now() < deadline, "{error}");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait("first report", &head_at(0.0, 0.0));
+
+        // An absolute file: a 40 x 20 rectangle at (10, 10), then a rapid to (60, 40).
+        let picked = pick(
+            "absolute.gcode",
+            "G21 G90
+G0 X10 Y10
+M4 S0
+G1 X50 S500 F1000
+G1 Y30
+G1 X10
+G1 Y10
+G0 X60 Y40
+M5
+",
+        );
+        assert_eq!(picked["frameRefusal"], Value::Null, "{picked}");
+        assert_eq!(
+            frame("box", 4),
+            [[60.0, 10.0], [60.0, 40.0], [10.0, 40.0], [10.0, 10.0]]
+        );
+        assert_eq!(
+            frame("rubberBand", 4),
+            [[50.0, 10.0], [60.0, 40.0], [10.0, 30.0], [10.0, 10.0]]
+        );
+
+        // A file relative to wherever the head starts, framed around the head.
+        jog(40.0, 40.0);
+        wait("jogged", &head_at(50.0, 50.0));
+        let relative = "G91
+G0 X10 Y5
+M4 S100
+G1 X20 F1000
+G1 Y15
+G1 X-20
+G1 Y-15
+M5
+";
+        let picked = pick("relative.gcode", relative);
+        assert_eq!(
+            picked["preflight"]["checks"][3]["level"], "pass",
+            "{picked}"
+        );
+        assert_eq!(
+            frame("box", 4),
+            [[80.0, 55.0], [80.0, 70.0], [60.0, 70.0], [60.0, 55.0]]
+        );
+        wait("back where it started", &head_at(50.0, 50.0));
+
+        // Moved to where the file would leave the 200 mm bed, it is refused
+        // at run time until the bounds warning is acknowledged.
+        jog(130.0, 0.0);
+        wait("jogged", &head_at(180.0, 50.0));
+        let refused = call(
+            &window,
+            "machine_run_file",
+            json!({ "profile": profile, "acknowledged": [] }),
+        )
+        .unwrap_err();
+        let refused = refused.as_str().unwrap();
+        assert!(refused.starts_with("Job leaves the bed."), "{refused}");
+        assert!(
+            refused.contains("The file runs from where the head is now (X180 Y50)."),
+            "{refused}"
+        );
+
+        // A G92 file can't be framed.
+        let picked = pick(
+            "g92.gcode",
+            "G0 X10 Y10
+G92 X0 Y0
+G1 X20 F1000
+",
+        );
+        let reason = "Can't frame the file: it uses G92 (line 2), so where it goes isn't known.";
+        assert_eq!(picked["frameRefusal"], reason);
+        let refused = call(
+            &window,
+            "machine_frame_file",
+            json!({ "profile": profile, "shape": "box" }),
+        );
+        assert_eq!(refused.unwrap_err(), reason);
 
         call(&window, "machine_disconnect", json!({})).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
