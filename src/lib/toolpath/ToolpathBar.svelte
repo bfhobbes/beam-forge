@@ -27,7 +27,7 @@
   // Entering Preview plans at once, so the path shown is never a stale one.
   let stale = true;
   $effect(() => {
-    if (!workspace.plansToolpath || preview.external) {
+    if (!workspace.plansToolpath) {
       stale = true;
       return;
     }
@@ -69,7 +69,6 @@
   );
   const colorOf = (layerId: string) =>
     editor.doc.layers.find((layer) => layer.id === layerId)?.color ?? "currentColor";
-  const following = $derived(preview.external !== null);
 </script>
 
 <div
@@ -91,7 +90,7 @@
         size="icon-sm"
         variant="outline"
         aria-label={preview.playing ? "Pause" : "Play"}
-        disabled={following || timeline.duration <= 0}
+        disabled={timeline.duration <= 0}
         onclick={() => preview.playPause()}
       >
         {#if preview.playing}<Pause />{:else}<Play />{/if}
@@ -105,7 +104,7 @@
           max={timeline.duration}
           step="any"
           value={progress?.time ?? 0}
-          disabled={following || timeline.duration <= 0}
+          disabled={timeline.duration <= 0}
           oninput={(event) => preview.scrub(Number(event.currentTarget.value))}
         />
         <!-- Each layer's share of the job, in its colour. -->
@@ -130,7 +129,6 @@
             size="xs"
             variant={preview.speed === speed ? "secondary" : "ghost"}
             aria-pressed={preview.speed === speed}
-            disabled={following}
             onclick={() => preview.setSpeed(speed)}>{speed}×</Button
           >
         {/each}

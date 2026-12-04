@@ -38,7 +38,8 @@
   import { startJob } from "#lib/machine/job-actions.js";
   import { machineJob } from "#lib/machine/job.svelte.js";
   import { keepAwake } from "#lib/machine/keep-awake.svelte.js";
-  import { toolpathPreview } from "#lib/toolpath/preview.svelte.js";
+  import { testGrid } from "#lib/test-grid/generator.svelte.js";
+  import { textEditing } from "#lib/text/text-editing.svelte.js";
 
   // Canvas | inspector, as percentages of the window width.
   const layout = panelLayout("main", [76, 24]);
@@ -98,6 +99,12 @@
           },
           reopen: () => void machineSetup.reopen(),
         },
+        testGrid: {
+          get available() {
+            return testGrid.available;
+          },
+          open: () => void testGrid.open(textEditing.defaults.fontFamily),
+        },
       }),
     ),
   );
@@ -117,20 +124,11 @@
     }
   });
 
-  // A running design follows the head's reported position...
+  // A running design follows the head's reported position; Machine's canvas
+  // draws it from `machineJob.run`, apart from the design preview.
   $effect(() => {
     const status = connection.status;
     untrack(() => machineJob.follow(status));
-  });
-  // ...and shows its progress on the canvas's toolpath view while it runs.
-  $effect(() => {
-    const run = machineJob.run;
-    if (run && !run.done) {
-      const progress = { completed: run.completed, head: run.head };
-      untrack(() => toolpathPreview.follow(run.plan.toolpath, progress));
-    } else {
-      untrack(() => toolpathPreview.unfollow());
-    }
   });
 </script>
 

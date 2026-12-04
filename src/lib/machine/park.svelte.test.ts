@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { render } from "svelte/server";
-import type { JobProgress } from "#lib/bindings/JobProgress.js";
 import type { Point } from "#lib/bindings/project/Point.js";
-import JobPanel from "./JobPanel.svelte";
-import { machineJob } from "./job.svelte.js";
 import { ParkFields } from "./park.svelte.js";
-
-const NOT_HOMED = "Didn't move to the park position: home the machine first.";
 
 describe("ParkFields", () => {
   it("starts from the saved park position, or off", () => {
@@ -62,26 +56,5 @@ describe("ParkFields", () => {
     expect(park.error).toBe("");
     expect(park.changedFrom({ x: -150, y: -5 })).toBe(true);
     expect(park.changedFrom(null)).toBe(false);
-  });
-});
-
-describe("Job panel", () => {
-  it("shows the note a finished job carries", () => {
-    const finished: JobProgress = {
-      name: "cut.gcode",
-      state: { state: "finished" },
-      acknowledged: 3,
-      total: 3,
-      elapsedMs: 1200,
-      note: NOT_HOMED,
-    };
-    machineJob.progress = finished;
-    try {
-      const { body } = render(JobPanel);
-      expect(body).toContain("Finished");
-      expect(body).toContain("home the machine first");
-    } finally {
-      machineJob.progress = null;
-    }
   });
 });

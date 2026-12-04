@@ -1,6 +1,7 @@
 <script lang="ts">
   import BookmarkPlusIcon from "@lucide/svelte/icons/bookmark-plus";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+  import Grid3x3Icon from "@lucide/svelte/icons/grid-3x3";
   import SearchIcon from "@lucide/svelte/icons/search";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import XIcon from "@lucide/svelte/icons/x";
@@ -11,6 +12,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import type { Point } from "#lib/document/model.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
+  import { testGrid } from "#lib/test-grid/generator.svelte.js";
+  import { textEditing } from "#lib/text/text-editing.svelte.js";
   import ArtThumbnail from "./ArtThumbnail.svelte";
   import { artDialog } from "./dialog.svelte.js";
   import { artLibrary as store } from "./library.svelte.js";
@@ -238,6 +241,17 @@
       {/each}
     </section>
   {/each}
+  {#if testGrid.available}
+    <Button
+      size="sm"
+      variant="outline"
+      class="w-full"
+      title="Add a speed × power grid to the design, to find settings for a material"
+      onclick={() => void testGrid.open(textEditing.defaults.fontFamily)}
+    >
+      <Grid3x3Icon />Material test grid…
+    </Button>
+  {/if}
 </section>
 
 {#if drag?.moved}
