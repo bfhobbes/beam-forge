@@ -3,7 +3,7 @@ import type { ToolpathPreview } from "./preview.svelte.js";
 
 /**
  * Toolpath playback from the palette and Space. Playable only where the
- * workspace says (Preview, not following a job) and once there is a plan.
+ * workspace says (Preview) and once there is a plan.
  */
 export function toolpathActions(
   preview: ToolpathPreview,

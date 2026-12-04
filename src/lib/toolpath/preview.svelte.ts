@@ -1,30 +1,13 @@
 import type { Toolpath } from "#lib/bindings/gcode/Toolpath.js";
-import type { Point } from "#lib/bindings/project/Point.js";
 import { editor } from "#lib/document/editor.svelte.js";
 import type { GcodeRequest } from "#lib/gcode/adapter.js";
 import { jobSetup } from "#lib/gcode/job-setup.svelte.js";
 import { machineSettings } from "#lib/machine/settings.svelte.js";
 import { toolpathAdapter, type ToolpathAdapter } from "./adapter.js";
-import {
-  buildTimeline,
-  pointAfter,
-  pointAt,
-  type PlaybackPoint,
-  type Timeline,
-} from "./timeline.js";
+import { buildTimeline, pointAt, type PlaybackPoint, type Timeline } from "./timeline.js";
 
 /** Playback speed multipliers. */
 export const SPEEDS: readonly number[] = [1, 2, 5, 10, 50];
-
-/**
- * Drives the view from outside instead of the playback clock, e.g. a running
- * job: `completed` moves are done; `head`, when known, is where the
- * machine reports the head.
- */
-export interface ExternalProgress {
-  completed: number;
-  head?: Point | null;
-}
 
 export interface ToolpathPreviewDeps {
   adapter: ToolpathAdapter;
@@ -37,9 +20,12 @@ function message(cause: unknown): string {
 }
 
 /**
- * The toolpath view: the planned job (the same moves its GCode is written
- * from) and a playback clock over it. Whether the canvas shows it, and when
- * it is planned, is the workspace mode's call (`#lib/shell/workspace.svelte.js`).
+ * The design's toolpath preview: the planned job (the same moves its GCode
+ * is written from) and a playback clock over it. Whether the canvas shows
+ * it, and when it is planned, is the workspace mode's call
+ * (`#lib/shell/workspace.svelte.js`). A running job is drawn from
+ * `machineJob.run` instead (`job-drawing.ts`), so playing the next design
+ * here never touches the job's view.
  */
 export class ToolpathPreview {
   toolpath = $state.raw<Toolpath | null>(null);
@@ -50,8 +36,6 @@ export class ToolpathPreview {
   time = $state(0);
   playing = $state(false);
   speed = $state(1);
-  /** Set to follow something else (a running job) instead of the clock. */
-  external = $state.raw<ExternalProgress | null>(null);
 
   readonly timeline: Timeline | null = $derived(
     this.toolpath ? buildTimeline(this.toolpath) : null,
@@ -60,12 +44,7 @@ export class ToolpathPreview {
   /** Where the head is drawn and how much of the path is done. */
   readonly progress: PlaybackPoint | null = $derived.by(() => {
     const timeline = this.timeline;
-    if (!timeline) return null;
-    if (this.external) {
-      const point = pointAfter(timeline, this.external.completed);
-      return this.external.head ? { ...point, head: this.external.head } : point;
-    }
-    return pointAt(timeline, this.time);
+    return timeline ? pointAt(timeline, this.time) : null;
   });
 
   readonly #deps: ToolpathPreviewDeps;
@@ -87,35 +66,8 @@ export class ToolpathPreview {
     return this.time >= this.duration;
   }
 
-  /**
-   * Shows a running job's toolpath, followed by its progress instead of the
-   * playback clock, until `unfollow`. The design isn't re-planned meanwhile:
-   * the progress counts moves of this toolpath.
-   */
-  follow(toolpath: Toolpath, progress: ExternalProgress): void {
-    if (this.toolpath !== toolpath) {
-      ++this.#refreshes;
-      this.toolpath = toolpath;
-      this.problem = "";
-      this.loading = false;
-    }
-    this.playing = false;
-    this.external = progress;
-  }
-
-  /**
-   * Back to playback, showing the whole path. The job's path stays until the
-   * next `refresh` re-plans the design.
-   */
-  unfollow(): void {
-    if (!this.external) return;
-    this.external = null;
-    this.time = this.duration;
-  }
-
   /** Re-plans the job. A newer refresh wins over an older one still in flight. */
   async refresh(): Promise<void> {
-    if (this.external) return;
     const id = ++this.#refreshes;
     this.loading = true;
     try {

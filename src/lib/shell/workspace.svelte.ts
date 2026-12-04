@@ -1,5 +1,4 @@
 import type { Action } from "#lib/actions/registry.svelte.js";
-import { toolpathPreview } from "#lib/toolpath/preview.svelte.js";
 
 /**
  * The window's workspace mode: design the job (Prepare), check its toolpath
@@ -28,22 +27,12 @@ const keywords: Record<WorkspaceMode, string[]> = {
   machine: ["machine", "connect", "jog", "job", "laser", "mode", "workspace"],
 };
 
-export interface WorkspaceDeps {
-  /** Whether the toolpath view is following a running job. */
-  followingJob: () => boolean;
-}
-
 /**
  * The mode store. Per window, starts in Prepare, not persisted. What each
  * mode shows and allows is decided here so it is testable without a window.
  */
 export class Workspace {
   mode = $state<WorkspaceMode>("prepare");
-  readonly #deps: WorkspaceDeps;
-
-  constructor(deps: WorkspaceDeps) {
-    this.#deps = deps;
-  }
 
   show(mode: WorkspaceMode): void {
     this.mode = mode;
@@ -57,9 +46,17 @@ export class Workspace {
     return this.mode === "prepare";
   }
 
-  /** The canvas draws the toolpath: Preview's plan, or in Machine a running job's. */
+  /**
+   * The canvas draws the design's planned toolpath, with the playback bar:
+   * Preview only. Machine draws the job (`machineJob.run`) instead.
+   */
   get showsToolpath(): boolean {
-    return this.mode === "preview" || (this.mode === "machine" && this.#deps.followingJob());
+    return this.mode === "preview";
+  }
+
+  /** The canvas shows the machine's job, with the job card under it: Machine only. */
+  get showsJob(): boolean {
+    return this.mode === "machine";
   }
 
   /** The design's toolpath is (re-)planned: only Preview shows the plan. */
@@ -67,9 +64,9 @@ export class Workspace {
     return this.mode === "preview";
   }
 
-  /** The planned toolpath can be played back: Preview, not following a job. */
+  /** The planned toolpath can be played back: Preview, even while a job runs. */
   get playsToolpath(): boolean {
-    return this.mode === "preview" && !this.#deps.followingJob();
+    return this.mode === "preview";
   }
 
   /** "Go to Prepare" / "Go to Preview" / "Go to Machine". */
@@ -102,4 +99,4 @@ export class Workspace {
 }
 
 /** This window's workspace. */
-export const workspace = new Workspace({ followingJob: () => toolpathPreview.external !== null });
+export const workspace = new Workspace();
