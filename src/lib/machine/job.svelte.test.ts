@@ -312,6 +312,24 @@ describe("MachineJob", () => {
     expect(job.error).toBe("Connect to the machine first.");
   });
 
+  it("gets live checks without clearing the last command's error", async () => {
+    const { adapter } = fakeAdapter();
+    const job = new MachineJob(adapter, new Lifecycle());
+    adapter.runFile.mockRejectedValueOnce(new Error("A job is already running."));
+    await job.runFile();
+    const request = {
+      document: emptyDocument(),
+      profile: null,
+      placement: { startFrom: "absolute", anchor: "center" },
+      name: "Tag",
+    } as const;
+    expect((await job.checks(request)).checks[0]?.id).toBe("machineReady");
+    expect(job.error).toBe("A job is already running.");
+    adapter.preflight.mockRejectedValueOnce(new Error("Connect to the machine first."));
+    await expect(job.checks(request)).rejects.toThrow("Connect to the machine first.");
+    expect(job.error).toBe("A job is already running.");
+  });
+
   it("stops for closing and says whether the machine confirmed it", async () => {
     const { adapter } = fakeAdapter();
     const job = new MachineJob(adapter, new Lifecycle());

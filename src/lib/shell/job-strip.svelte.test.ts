@@ -22,6 +22,18 @@ const warn = {
   title: "Job leaves the bed",
   detail: "By 5 mm.",
 } as const;
+const summary: JobSummary = {
+  bounds: { min: { x: 10, y: 10 }, max: { x: 50, y: 30 } },
+  insideBed: true,
+  warning: null,
+  lines: 12,
+  cutLength: 120,
+  travelLength: 14,
+  constantPowerLayers: [],
+  constantPowerLine: null,
+  unknownBounds: null,
+  startRelative: null,
+};
 const withWarning: Preflight = { checks: [pass, warn] };
 
 /** A window: its workspace, the machine's job, the job dialog over it, and the strip. */
@@ -34,13 +46,12 @@ function setup() {
   const dialog = new JobSetup({
     adapter: {
       available: true,
-      summary: vi.fn(async (): Promise<JobSummary> => {
-        throw new Error("not needed");
-      }),
+      summary: vi.fn(async (): Promise<JobSummary> => summary),
       export: vi.fn(async () => null),
     },
     run: (request) => job.runDocument(request),
     preflight: (request) => job.preflight(request),
+    checks: async () => ({ checks: [pass] }),
     prefs,
     frame: (request) => job.frame(request),
     runError: () => job.error,
@@ -80,6 +91,14 @@ describe("switching to Machine when a job starts", () => {
       expect(workspace.mode).toBe("machine");
     });
   }
+
+  it("Run from Preview, already placed, switches", async () => {
+    const { workspace, dialog } = setup();
+    workspace.show("preview");
+    await dialog.startJob({ placed: true });
+    expect(dialog.mode).toBeNull();
+    expect(workspace.mode).toBe("machine");
+  });
 
   it("a design run from its checklist switches once confirmed, not before", async () => {
     const { workspace, dialog, adapter } = setup();

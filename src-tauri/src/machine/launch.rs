@@ -21,7 +21,7 @@ pub const LAUNCH_FLAG: &str = "--launched-by-app";
 const LISTENING: &str = "BF_SIM_LISTENING";
 const FAILED: &str = "BF_SIM_FAILED";
 /// How long the simulator may take to report its address. Generous, as the
-/// first launch on a machine can wait on WebView2 starting up.
+/// first launch on a machine can be slow (antivirus scans, cold caches).
 pub const REPORT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a closing simulator may take to exit before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
@@ -32,19 +32,40 @@ pub fn simulator_file_name() -> String {
     format!("bf-simulator{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// The egui simulator's own binary name, as `npm run sim:egui` builds it in
+/// the dev target dir next to a debug build of the app.
+pub fn dev_simulator_file_name() -> String {
+    format!("bf-simulator-egui{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The names to look for next to the app, in order. A debug build (in
+/// `desktop:dev`) prefers the egui simulator under its own name, so it wins
+/// over a Svelte `bf-simulator` that `npm run sim:dev` left in the same
+/// folder; a release build only knows the bundled sidecar.
+fn candidate_names() -> Vec<String> {
+    if cfg!(debug_assertions) {
+        vec![dev_simulator_file_name(), simulator_file_name()]
+    } else {
+        vec![simulator_file_name()]
+    }
+}
+
 /// The simulator in `dir`, or a message for the user saying how to get it.
 pub fn locate(dir: &Path) -> Result<PathBuf, String> {
-    let path = dir.join(simulator_file_name());
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "The built-in simulator isn't installed ({} is missing). \
-             In development, run `npm run sim:dev` first: it builds the simulator \
-             and serves its window.",
-            path.display()
-        ))
+    let names = candidate_names();
+    if let Some(path) = names
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+    {
+        return Ok(path);
     }
+    Err(format!(
+        "The built-in simulator isn't installed ({} is missing). \
+         In development, run `npm run sim:egui` first: it builds the simulator \
+         next to the app.",
+        dir.join(&names[0]).display()
+    ))
 }
 
 /// Starts the simulator next to the running app and waits for its address.
@@ -279,16 +300,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bf-no-sim-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let error = locate(&dir).unwrap_err();
-        assert!(error.contains(&simulator_file_name()), "{error}");
-        assert!(error.contains("npm run sim:dev"), "{error}");
+        // Tests run as a debug build, which looks for the egui simulator first.
+        assert!(error.contains(&dev_simulator_file_name()), "{error}");
+        assert!(error.contains("npm run sim:egui"), "{error}");
         let error = launch(Command::new(dir.join("absent.exe")), REPORT_TIMEOUT).unwrap_err();
         assert!(
             error.starts_with("Couldn't start the simulator (absent.exe)"),
             "{error}"
         );
 
+        // The bundled sidecar name still works in a debug build...
         std::fs::write(dir.join(simulator_file_name()), "").unwrap();
         assert_eq!(locate(&dir), Ok(dir.join(simulator_file_name())));
+        // ...but the egui simulator built for development wins over it.
+        std::fs::write(dir.join(dev_simulator_file_name()), "").unwrap();
+        assert_eq!(locate(&dir), Ok(dir.join(dev_simulator_file_name())));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

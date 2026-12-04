@@ -61,11 +61,11 @@ Each release ships `Beam.Forge_<version>_amd64.AppImage` and `Beam.Forge_<versio
 - **AppImage** (recommended): `chmod +x` it and run it from a folder you own, such as `~/Applications`. An update rewrites the AppImage file itself, so it needs no password. Older distributions may need `libfuse2` to mount AppImages.
 - **`.deb`** (Debian, Ubuntu, Mint): `sudo apt install ./Beam.Forge_<version>_amd64.deb` pulls in WebKitGTK and the other dependencies. An update installs the newer `.deb` with `dpkg -i`, so it asks for an administrator password (through `pkexec`).
 
-Use one or the other, not both. The built-in simulator is bundled next to the app in both (`usr/bin/bf-simulator`).
+Use one or the other, not both. The built-in simulator (the egui one, `simulator-egui/`) is bundled next to the app in both (`usr/bin/bf-simulator`). It draws with Vulkan through `wgpu` and falls back to OpenGL (`glow`), so it needs the system's graphics drivers (Mesa) plus `libxkbcommon-x11-0` on X11; the `.deb` depends on `libxkbcommon-x11-0`, `libgl1` and `libegl1`, and desktop distributions ship them already. Its header names the backend it is using.
 
 To use the laser over USB, your user needs access to the serial port (`/dev/ttyUSB0` or `/dev/ttyACM0`), which is usually owned by the `dialout` group (`uucp` on Arch): run `sudo usermod -aG dialout $USER`, then log out and back in. Without it, connecting fails with "Permission denied" and the app shows this hint. If the port doesn't appear at all, check `dmesg` after plugging it in; on some Ubuntu releases `brltty` claims CH340 USB-serial adapters, and removing it (`sudo apt remove brltty`) frees the port.
 
-Developing on Linux needs Tauri's system packages, as in CI: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libudev-dev build-essential file xdg-utils`.
+Developing on Linux needs Tauri's system packages, as in CI: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libudev-dev build-essential file xdg-utils`, plus `libxkbcommon-x11-0 libgl1-mesa-dri libegl1` for the egui simulator (CI also installs `xvfb` to run it headless).
 
 ## Signatures
 
