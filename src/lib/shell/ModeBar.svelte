@@ -5,6 +5,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
+  import JogPopover from "#lib/machine/JogPopover.svelte";
   import JobTimeEstimate from "#lib/toolpath/JobTimeEstimate.svelte";
   import {
     modeActionId,
@@ -14,9 +15,9 @@
   } from "./workspace.svelte.js";
 
   /**
-   * The row under the top bar: the workspace modes on the left; the job
-   * estimate, Frame and Run on the right, the same in every mode. Not a
-   * window drag region.
+   * The row under the top bar: the workspace modes on the left; the machine
+   * chip (opening the jog popover), the job estimate, Frame and Run on the
+   * right, the same in every mode. Not a window drag region.
    */
 
   const icons = { prepare: PencilRuler, preview: Eye, machine: Cog } as const;
@@ -64,6 +65,7 @@
   </ToggleGroup.Root>
 
   <div class="ml-auto flex items-center gap-1">
+    <JogPopover />
     <JobTimeEstimate />
     {#each buttons as button (button.id)}
       {@const action = registry.get(button.id)}
