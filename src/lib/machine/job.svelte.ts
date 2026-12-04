@@ -291,6 +291,15 @@ export class MachineJob {
   }
 
   /**
+   * The pre-run checklist for `job`, leaving `error` alone (it belongs to the
+   * last command): for checks shown live, not before a start. Throws why
+   * they couldn't be run.
+   */
+  checks(job: DocumentJob): Promise<Preflight> {
+    return this.#adapter.preflight(job);
+  }
+
+  /**
    * For closing the app mid-job: stops the job and resolves once the machine
    * has turned the laser off and is idle. False if it couldn't confirm that;
    * `error` says why.

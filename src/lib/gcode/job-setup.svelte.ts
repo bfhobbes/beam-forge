@@ -76,6 +76,11 @@ export interface JobSetupDeps {
   run: (job: DocumentJob) => Promise<boolean>;
   /** The pre-run checks for the job; null if they couldn't be run (`runError` says why). */
   preflight: (job: DocumentJob) => Promise<Preflight | null>;
+  /**
+   * The same checks for the Preview panel, without touching `runError`:
+   * throws why they couldn't be run.
+   */
+  checks: (job: DocumentJob) => Promise<Preflight>;
   /** Whether the checklist always shows, and asks about framing. */
   prefs: PreflightPrefs;
   /** Frames the job on the bed through the Job panel's job. */
@@ -126,11 +131,23 @@ export class JobSetup {
    * or go back. Null otherwise, including when every check passed.
    */
   checklist = $state.raw<ChecklistItem[] | null>(null);
+  /**
+   * Run from Preview: the dialog opened straight on its checklist, so Back
+   * closes it (there's no settings step to go back to).
+   */
+  placed = $state(false);
+  /** Why the Preview panel's live checks couldn't be run. */
+  checksProblem = $state("");
 
   readonly #deps: JobSetupDeps;
   #refreshes = 0;
+  #checkRuns = 0;
+  /** How many views keep the summary live without a dialog (the Preview panel). */
+  #watchers = 0;
+  /** The Preview panel's latest pre-run checks. */
+  #checks = $state.raw<Preflight | null>(null);
   /** What was framed last: the document, and the rest of what places it. */
-  #framed: { doc: DesignDocument; key: string } | null = null;
+  #framed = $state.raw<{ doc: DesignDocument; key: string } | null>(null);
 
   constructor(deps: JobSetupDeps) {
     this.#deps = deps;
@@ -236,8 +253,38 @@ export class JobSetup {
     }
   }
 
+  /**
+   * Run's entry point. From Preview (`placed`), where the placement is set in
+   * the panel, it skips the settings step: it runs the checks and starts, or
+   * opens the dialog straight on the checklist. Otherwise it opens the dialog
+   * on its settings step.
+   */
+  async startJob({ placed }: { placed: boolean }): Promise<void> {
+    if (!placed) return this.open("run");
+    if (this.mode || this.busy) return;
+    this.checklist = null;
+    this.error = "";
+    this.notice = "";
+    this.busy = true;
+    try {
+      await this.refreshSummary();
+      // Can't be placed: the settings step says why.
+      if (this.problem || !this.summary) {
+        this.mode = "run";
+        return;
+      }
+      await this.#run();
+      if (this.checklist) this.placed = true;
+      // On the checklist, or (failed) on the settings step with the error.
+      if (this.checklist || this.error) this.mode = "run";
+    } finally {
+      this.busy = false;
+    }
+  }
+
   open(mode: JobSetupMode): void {
     this.mode = mode;
+    this.placed = false;
     this.checklist = null;
     this.error = "";
     this.notice = "";
@@ -247,12 +294,18 @@ export class JobSetup {
   close(): void {
     if (this.busy) return;
     this.mode = null;
+    this.placed = false;
     this.checklist = null;
   }
 
-  /** Leaves the checklist for the job's settings, without starting. */
+  /**
+   * Leaves the checklist for the job's settings, without starting; closes
+   * the dialog when it was opened from Preview, which has no settings step.
+   */
   back(): void {
-    if (!this.busy) this.checklist = null;
+    if (this.busy) return;
+    if (this.placed) this.close();
+    else this.checklist = null;
   }
 
   setStartFrom(startFrom: StartFrom): void {
@@ -275,9 +328,27 @@ export class JobSetup {
     this.#place({ ...this.placement, startFrom: "userOrigin" });
   }
 
-  /** Regenerates the summary for the current document and placement. */
+  /** Regenerates the dialog's summary, while a dialog is open. */
   async refresh(): Promise<void> {
-    if (!this.mode) return;
+    if (this.mode) await this.refreshSummary();
+  }
+
+  /**
+   * Keeps the summary live without a dialog, for the Preview panel: it
+   * follows placement changes until the returned function is called.
+   */
+  watch(): () => void {
+    this.#watchers++;
+    void this.refreshSummary();
+    let watching = true;
+    return () => {
+      if (watching) this.#watchers--;
+      watching = false;
+    };
+  }
+
+  /** Regenerates the summary for the current document and placement, dialog or not. */
+  async refreshSummary(): Promise<void> {
     const id = ++this.#refreshes;
     const blocked = this.unavailable(this.placement.startFrom);
     if (blocked) {
@@ -294,6 +365,45 @@ export class JobSetup {
       if (id !== this.#refreshes) return;
       this.summary = null;
       this.problem = message(cause);
+    }
+  }
+
+  /**
+   * The Preview panel's pre-run checklist, as placed now; null until the
+   * checks have run, or while not connected. Framing updates it.
+   */
+  get liveChecklist(): ChecklistItem[] | null {
+    const checks = this.#checks;
+    if (!checks || !this.#deps.connected()) return null;
+    return checklist(checks, this.#deps.prefs.askFramed ? this.framed : null);
+  }
+
+  /**
+   * Runs the pre-run checks for the Preview panel. Unlike Run, a failure
+   * goes to `checksProblem`, not the job's error.
+   */
+  async refreshChecks(): Promise<void> {
+    const id = ++this.#checkRuns;
+    if (!this.available || !this.#deps.connected()) {
+      this.#checks = null;
+      this.checksProblem = "";
+      return;
+    }
+    const blocked = this.unavailable(this.placement.startFrom);
+    if (blocked) {
+      this.#checks = null;
+      this.checksProblem = blocked;
+      return;
+    }
+    try {
+      const checks = await this.#deps.checks({ ...this.#request(), name: this.#deps.name() });
+      if (id !== this.#checkRuns) return;
+      this.#checks = checks;
+      this.checksProblem = "";
+    } catch (cause) {
+      if (id !== this.#checkRuns) return;
+      this.#checks = null;
+      this.checksProblem = message(cause);
     }
   }
 
@@ -370,7 +480,7 @@ export class JobSetup {
   #place(placement: JobPlacement): void {
     this.placement = placement;
     this.#deps.storage?.setItem(STORAGE_KEY, JSON.stringify(placement));
-    void this.refresh();
+    if (this.mode || this.#watchers > 0) void this.refreshSummary();
   }
 }
 
@@ -378,6 +488,7 @@ export const jobSetup = new JobSetup({
   adapter: gcodeAdapter,
   run: (job) => machineJob.runDocument(job),
   preflight: (job) => machineJob.preflight(job),
+  checks: (job) => machineJob.checks(job),
   prefs: preflightPrefs,
   frame: (request) => machineJob.frame(request),
   runError: () => machineJob.error,

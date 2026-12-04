@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { Frame, TriangleAlert, X } from "@lucide/svelte";
+  import { Frame, X } from "@lucide/svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
-  import type { JobAnchor } from "#lib/bindings/gcode/JobAnchor.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { editor } from "#lib/document/editor.svelte.js";
@@ -11,8 +10,10 @@
   import { blocked } from "#lib/machine/preflight.svelte.js";
   import PreflightChecklist from "#lib/machine/PreflightChecklist.svelte";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
-  import { formatPosition, mm } from "#lib/machine/status.js";
-  import { ANCHORS, START_FROM, frameLaserLabel, jobSetup as setup } from "./job-setup.svelte.js";
+  import { workspace } from "#lib/shell/workspace.svelte.js";
+  import JobBounds from "./JobBounds.svelte";
+  import JobPlacementControls from "./JobPlacementControls.svelte";
+  import { frameLaserLabel, jobSetup as setup } from "./job-setup.svelte.js";
 
   /**
    * Mount once per window: the Export GCode and Start job actions, the job
@@ -35,9 +36,11 @@
         title: "Start job…",
         group: "Machine",
         keywords: ["run", "send", "cut", "engrave", "gcode"],
-        enabled: () => setup.available && machine.connected && !machineJob.active,
+        enabled: () => setup.available && machine.connected && !machineJob.active && !setup.busy,
         hint: "Connect a machine, with no job running, to start a job",
-        run: () => setup.open("run"),
+        // Preview's panel already shows the placement, so Run there skips
+        // the settings step.
+        run: () => void setup.startJob({ placed: workspace.mode === "preview" }),
       },
       {
         id: "machine.frame",
@@ -78,18 +81,6 @@
     if (exporting) return anyway ? "Export anyway…" : "Export…";
     return anyway ? "Start anyway" : "Start job";
   });
-
-  const ANCHOR_LABELS: Record<JobAnchor, string> = {
-    topLeft: "Top left",
-    top: "Top",
-    topRight: "Top right",
-    left: "Left",
-    center: "Center",
-    right: "Right",
-    bottomLeft: "Bottom left",
-    bottom: "Bottom",
-    bottomRight: "Bottom right",
-  };
 </script>
 
 <Dialog.Root
@@ -153,144 +144,16 @@
         </Dialog.Description>
       </Dialog.Header>
 
-      <div class="grid grid-cols-[1fr_auto] gap-4 text-sm">
-        <fieldset class="space-y-1.5">
-          <legend class="mb-1.5 font-medium">Start from</legend>
-          {#each START_FROM as option (option.value)}
-            {@const why = setup.unavailable(option.value)}
-            <label class="flex items-start gap-2" title={why ?? undefined}>
-              <input
-                type="radio"
-                name="start-from"
-                class="mt-0.5 size-3.5 accent-primary"
-                checked={setup.placement.startFrom === option.value}
-                onchange={() => setup.setStartFrom(option.value)}
-              />
-              <span class={why ? "text-muted-foreground" : undefined}>{option.label}</span>
-            </label>
-          {/each}
-        </fieldset>
-
-        <fieldset class="space-y-1.5" disabled={!setup.anchored}>
-          <legend class="mb-1.5 font-medium">Job origin</legend>
-          <div
-            class="grid w-fit grid-cols-3 gap-1"
-            title={setup.anchored
-              ? undefined
-              : "Used when starting from the current position or user origin"}
-          >
-            {#each ANCHORS as anchor (anchor)}
-              {@const selected = setup.placement.anchor === anchor}
-              <button
-                type="button"
-                aria-label={ANCHOR_LABELS[anchor]}
-                aria-pressed={selected}
-                class={[
-                  "grid size-6 place-items-center rounded-sm border transition-colors disabled:opacity-40",
-                  selected ? "border-primary bg-primary" : "hover:bg-muted",
-                ]}
-                onclick={() => setup.setAnchor(anchor)}
-              >
-                <span
-                  class={[
-                    "size-1.5 rounded-full",
-                    selected ? "bg-primary-foreground" : "bg-muted-foreground",
-                  ]}
-                ></span>
-              </button>
-            {/each}
-          </div>
-        </fieldset>
-      </div>
-
-      <div class="space-y-1 text-xs text-muted-foreground">
-        <p>
-          Head: {machine.connected ? formatPosition(position) : "not connected"}
-        </p>
-        <div class="flex items-center justify-between gap-2">
-          <span>
-            User origin: {setup.userOrigin
-              ? `X ${mm(setup.userOrigin.x)} Y ${mm(setup.userOrigin.y)}`
-              : "not set"}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!setup.canSetOrigin}
-            title={setup.canSetOrigin ? undefined : "Connect to a machine to set the user origin."}
-            onclick={() => void setup.setUserOrigin()}
-          >
-            Set user origin here
-          </Button>
-        </div>
-      </div>
+      <JobPlacementControls framing={exporting || !machine.connected ? "none" : "button"} />
 
       {#if setup.problem}
         <p role="status" class="text-sm text-muted-foreground">{setup.problem}</p>
       {:else if summary}
-        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm tabular-nums">
-          <dt class="text-muted-foreground">Bounds</dt>
-          <dd>
-            X {mm(summary.bounds.min.x)} Y {mm(summary.bounds.min.y)} to X {mm(
-              summary.bounds.max.x,
-            )}
-            Y {mm(summary.bounds.max.y)}
-          </dd>
-          <dt class="text-muted-foreground">Size</dt>
-          <dd>
-            {mm(summary.bounds.max.x - summary.bounds.min.x)} × {mm(
-              summary.bounds.max.y - summary.bounds.min.y,
-            )} mm
-          </dd>
-          <dt class="text-muted-foreground">Cut</dt>
-          <dd>{Math.round(summary.cutLength)} mm, {summary.lines} lines</dd>
-        </dl>
-        {#if summary.warning}
-          <p
-            role="alert"
-            class="flex items-start gap-2 rounded-md border border-destructive/50 p-2 text-sm text-destructive"
-          >
-            <TriangleAlert class="mt-0.5 size-4 shrink-0" />{summary.warning}
-          </p>
-        {/if}
+        <JobBounds {summary} />
       {/if}
 
       {#if !exporting && !machine.connected}
         <p class="text-sm text-muted-foreground">Connect to a machine to start the job.</p>
-      {:else if !exporting}
-        <div class="space-y-1.5 rounded-md border p-2 text-sm">
-          <div class="flex items-center gap-3">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!setup.canFrame}
-              title="Trace the job's outline on the bed, placed as above"
-              onclick={() => void setup.frame()}
-            >
-              <Frame />Frame
-            </Button>
-            <label class="flex items-center gap-2">
-              <input
-                type="checkbox"
-                class="size-3.5 accent-primary"
-                checked={setup.frameShape === "rubberBand"}
-                onchange={(event) =>
-                  setup.setFrameShape(event.currentTarget.checked ? "rubberBand" : "box")}
-              />
-              Rubber band
-            </label>
-          </div>
-          <p
-            class={[
-              "text-xs",
-              profile && profile.framePower > 0
-                ? "font-medium text-destructive"
-                : "text-muted-foreground",
-            ]}
-          >
-            {frameLaserLabel(profile)}. Change it in the machine profile.
-          </p>
-        </div>
       {/if}
       {#if setup.error}
         <p role="alert" class="text-sm text-destructive">{setup.error}</p>
