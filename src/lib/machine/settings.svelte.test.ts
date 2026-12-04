@@ -5,7 +5,12 @@ import type { MachineSetting } from "#lib/bindings/MachineSetting.js";
 import type { PortInfo } from "#lib/bindings/PortInfo.js";
 import { PREVIEW_UNAVAILABLE } from "./adapter.js";
 import { previewSettings, type SettingsAdapter } from "./settings-adapter.js";
-import { DEFAULT_BED, MachineSettingsStore, NOT_CONFIGURABLE } from "./settings.svelte.js";
+import {
+  DEFAULT_BED,
+  MachineSettingsStore,
+  NOT_CONFIGURABLE,
+  PROFILE_LOCKED,
+} from "./settings.svelte.js";
 
 const port: PortInfo = {
   key: "serial:COM3",
@@ -176,6 +181,53 @@ describe("machine settings", () => {
     expect(adapter.read).not.toHaveBeenCalled();
     store.selectProfile("tcp-sim");
     expect(store.profile?.name).toBe("A simulator");
+  });
+
+  it("changes the bed when a profile is selected, and remembers it", async () => {
+    const small = profile({ id: "tcp-sim", name: "A simulator", bed: { width: 100, height: 50 } });
+    const { adapter, machine } = fakeMachine([small, profile({ name: "Phecda" })]);
+    const storage = memory();
+    const store = new MachineSettingsStore(adapter, machine, storage);
+    await store.start();
+    expect(store.bed).toEqual({ width: 100, height: 50 });
+
+    expect(store.selectProfile("serial-com3")).toBe(true);
+
+    expect(store.bed).toEqual({ width: 400, height: 400 });
+    expect(storage.values.get("beam-forge.machine-profile")).toBe("serial-com3");
+    const again = new MachineSettingsStore(adapter, machine, storage);
+    await again.start();
+    expect(again.profile?.id).toBe("serial-com3");
+  });
+
+  it("locks the selection to the connected machine's profile until it disconnects", async () => {
+    const other = profile({ id: "tcp-sim", name: "A simulator", portKey: "tcp:sim" });
+    const { adapter, machine, emit } = fakeMachine([other, profile({ name: "Phecda" })]);
+    const store = new MachineSettingsStore(adapter, machine, memory());
+    const gate = { open: false };
+    await store.start(() => gate.open);
+    store.selectProfile("tcp-sim");
+    expect(store.locked).toBe(false);
+
+    emit(connected);
+    await settle();
+    // The saved profile for that port is shown at once, before `$$` is read.
+    expect(store.locked).toBe(true);
+    expect(store.profile?.id).toBe("serial-com3");
+
+    expect(store.selectProfile("tcp-sim")).toBe(false);
+    expect(store.error).toBe(PROFILE_LOCKED);
+    expect(store.profile?.id).toBe("serial-com3");
+
+    gate.open = true;
+    await store.readPending();
+    expect(store.profile?.id).toBe("serial-com3");
+
+    emit(disconnected);
+    expect(store.locked).toBe(false);
+    expect(store.selectProfile("tcp-sim")).toBe(true);
+    expect(store.profile?.id).toBe("tcp-sim");
+    expect(store.error).toBe("");
   });
 
   it("saves profile edits through the adapter", async () => {
