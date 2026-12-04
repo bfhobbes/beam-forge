@@ -12,6 +12,9 @@ const STORAGE_KEY = "beam-forge.machine-profile";
 export const NOT_CONFIGURABLE =
   "Pause or finish the job, and wait for the machine to be idle, before reading or changing settings.";
 
+/** Why the profile can't be changed: it belongs to the connected machine. */
+export const PROFILE_LOCKED = "Disconnect to choose another machine.";
+
 /** GRBL's factory max travel, used until a profile exists. */
 export const DEFAULT_BED: BedSize = { width: 200, height: 200 };
 
@@ -39,6 +42,8 @@ export class MachineSettingsStore {
   writing = $state<number | null>(null);
   /** The last failed read, write or save, until the next attempt. */
   error = $state("");
+  /** The connected machine's port; while set, the profile is that machine's. */
+  connectedPort = $state<string | null>(null);
 
   readonly #adapter: SettingsAdapter;
   readonly #machine: Pick<MachineAdapter, "state" | "onState">;
@@ -62,6 +67,11 @@ export class MachineSettingsStore {
     const row = this.settings.find((setting) => setting.number === 32);
     if (row) return Number(row.value) !== 1;
     return this.profile !== null && !this.profile.laserMode;
+  }
+
+  /** Whether the profile is locked to the connected machine's. */
+  get locked(): boolean {
+    return this.connectedPort !== null;
   }
 
   get bed(): BedSize {
@@ -145,20 +155,38 @@ export class MachineSettingsStore {
     }
   }
 
-  selectProfile(id: string): void {
+  /**
+   * Makes a saved profile the active one. Refused, with {@link PROFILE_LOCKED}
+   * as the error, while a machine is connected: its profile is then the one in
+   * use. Returns whether the profile changed.
+   */
+  selectProfile(id: string): boolean {
+    if (this.locked) {
+      this.error = PROFILE_LOCKED;
+      return false;
+    }
     const profile = this.profiles.find((candidate) => candidate.id === id);
-    if (profile) this.#setProfile(profile);
+    if (!profile) return false;
+    this.error = "";
+    this.#setProfile(profile);
+    return true;
   }
 
   async #follow(state: ConnectionState): Promise<void> {
     if (state.status !== "connected") {
       this.#readFor = null;
+      this.connectedPort = null;
       this.pending = false;
       this.settings = [];
+      if (this.error === PROFILE_LOCKED) this.error = "";
       return;
     }
     if (this.#readFor === state.port.key) return;
     this.#readFor = state.port.key;
+    this.connectedPort = state.port.key;
+    // Show the machine's saved profile at once; reading `$$` refreshes it.
+    const saved = this.profiles.find((p) => p.portKey === state.port.key);
+    if (saved) this.#setProfile(saved);
     this.pending = true;
     await this.readPending();
   }

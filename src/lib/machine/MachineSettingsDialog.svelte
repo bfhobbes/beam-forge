@@ -6,20 +6,23 @@
   import LaserModeWarning from "./LaserModeWarning.svelte";
   import ProfileEditor from "./ProfileEditor.svelte";
   import SettingsTable from "./SettingsTable.svelte";
-  import { machineSettings, NOT_CONFIGURABLE } from "./settings.svelte.js";
+  import { machineSettings, NOT_CONFIGURABLE, PROFILE_LOCKED } from "./settings.svelte.js";
 
-  let { open = $bindable(false) }: { open?: boolean } = $props();
+  /** `trigger: false` leaves out the button, for callers that open it through `open`. */
+  let { open = $bindable(false), trigger = true }: { open?: boolean; trigger?: boolean } = $props();
   let tab = $state("profile");
   const connected = $derived(machineSettings.settings.length > 0);
   const selectClass = "h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-sm";
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Trigger>
-    {#snippet child({ props })}
-      <Button variant="outline" class="w-full" {...props}><Settings />Machine settings…</Button>
-    {/snippet}
-  </Dialog.Trigger>
+  {#if trigger}
+    <Dialog.Trigger>
+      {#snippet child({ props })}
+        <Button variant="outline" class="w-full" {...props}><Settings />Machine settings…</Button>
+      {/snippet}
+    </Dialog.Trigger>
+  {/if}
   <Dialog.Content class="sm:max-w-3xl">
     <Dialog.Header>
       <Dialog.Title>Machine settings</Dialog.Title>
@@ -40,7 +43,8 @@
             aria-label="Machine profile"
             class="{selectClass} mb-3 w-full"
             value={machineSettings.profile?.id}
-            disabled={connected}
+            disabled={machineSettings.locked}
+            title={machineSettings.locked ? PROFILE_LOCKED : undefined}
             onchange={(event) => machineSettings.selectProfile(event.currentTarget.value)}
           >
             {#each machineSettings.profiles as profile (profile.id)}
