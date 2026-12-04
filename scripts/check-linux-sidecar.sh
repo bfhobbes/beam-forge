@@ -2,7 +2,8 @@
 # Checks the built-in simulator ships in each Linux bundle where the app looks
 # for it (next to its own executable, see src-tauri/src/machine/launch.rs),
 # and that it starts the way the app starts it: it reports its address, answers
-# a GRBL status query, and exits when its stdin closes.
+# a GRBL status query, opens its window (the egui simulator names the renderer it
+# started on stderr), and exits when its stdin closes.
 #
 #   scripts/check-linux-sidecar.sh [bundle-dir]   (default target/release/bundle)
 #
@@ -19,7 +20,7 @@ check() {
   [ -x "$bin/beam-forge" ] || { echo "::error::$kind: no usr/bin/beam-forge"; exit 1; }
   [ -x "$bin/bf-simulator" ] || { echo "::error::$kind: no usr/bin/bf-simulator next to the app"; exit 1; }
 
-  local fifo=$work/$kind.stdin out=$work/$kind.out
+  local fifo=$work/$kind.stdin out=$work/$kind.out err=$work/$kind.err
   mkfifo "$fifo"
   (
     if [ "$kind" = appimage ]; then
@@ -36,7 +37,7 @@ check() {
       set -u
       cd "$root/usr"
     fi
-    exec "$bin/bf-simulator" --launched-by-app < "$fifo" > "$out"
+    exec "$bin/bf-simulator" --launched-by-app < "$fifo" > "$out" 2> "$err"
   ) &
   local pid=$!
   exec 3> "$fifo" # the app's end of stdin
@@ -64,6 +65,16 @@ check() {
   exec 4>&-
   [[ $status == "<"* ]] || { echo "::error::$kind: no GRBL status from $address (got '$status')"; exit 1; }
 
+  # The window: wgpu, or glow if wgpu can't start (xvfb has no GPU).
+  local renderer=""
+  for _ in $(seq 100); do
+    renderer=$(sed -n 's/^Beam Forge Simulator: rendering with \(.*\)$/\1/p' "$err")
+    [ -n "$renderer" ] && break
+    kill -0 "$pid" 2> /dev/null || break
+    sleep 0.2
+  done
+  [ -n "$renderer" ] || { echo "::error::$kind: the simulator's window didn't start"; cat "$err"; exit 1; }
+
   exec 3>&- # close stdin: the simulator should exit
   local waited=0
   while kill -0 "$pid" 2> /dev/null && [ $waited -lt 600 ]; do
@@ -79,7 +90,8 @@ check() {
     exit 1
   fi
   echo "$kind: exited $((waited / 10)).$((waited % 10))s after stdin closed"
-  echo "$kind: the simulator launched from the bundle ($address, $status)"
+  echo "$kind: the simulator launched from the bundle ($address, $status, $renderer)"
+  cat "$err"
 }
 
 shopt -s nullglob
