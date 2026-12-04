@@ -1,65 +1,18 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ActionRegistry } from "#lib/actions/registry.svelte.js";
-import type { JobProgress } from "#lib/bindings/JobProgress.js";
 import type { JobState } from "#lib/bindings/JobState.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
 import type { MachineProfile } from "#lib/bindings/MachineProfile.js";
-import type { OverrideKind } from "#lib/bindings/OverrideKind.js";
 import type { PickedFile } from "#lib/bindings/PickedFile.js";
 import type { Preflight } from "#lib/bindings/Preflight.js";
-import type { PreflightCheckId } from "#lib/bindings/PreflightCheckId.js";
-import type { FrameShape } from "#lib/bindings/gcode/FrameShape.js";
-import type { RunPlan } from "#lib/bindings/gcode/RunPlan.js";
 import { Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
 import { emptyDocument } from "#lib/document/model.js";
 import { PREVIEW_UNAVAILABLE } from "./adapter.js";
 import { registerJobActions } from "./job-actions.js";
-import { previewJob, type FrameRequest, type JobAdapter } from "./job-adapter.js";
+import { previewJob, type DocumentJob } from "./job-adapter.js";
 import { BUSY_REASON, formatElapsed, jobStateLabel, MachineJob } from "./job.svelte.js";
 import { estimateError, formatError, outcomeNote } from "./run.svelte.js";
-import { atFeedRate } from "#lib/toolpath/fixtures.js";
-
-function progress(state: JobState, acknowledged = 0, total: number | null = 40): JobProgress {
-  return { name: "sample-job.gc", state, acknowledged, total, elapsedMs: 0 };
-}
-
-/** A square, 10 mm a side at 600 mm/min (a second each), after a rapid to its corner; G0/G1 on lines 4-8. */
-function squarePlan(name = "Tag"): RunPlan {
-  const cut = (x: number, y: number) => ({
-    kind: "cut" as const,
-    to: { x, y },
-    power: 50,
-    speed: 600,
-  });
-  return {
-    name,
-    toolpath: atFeedRate(
-      {
-        start: { x: 0, y: 0 },
-        layers: [
-          {
-            layerId: "a",
-            airAssist: false,
-            moves: [
-              { kind: "rapid", to: { x: 10, y: 10 } },
-              cut(20, 10),
-              cut(20, 20),
-              cut(10, 20),
-              cut(10, 10),
-            ],
-          },
-        ],
-      },
-      6000,
-    ),
-    moveLines: [4, 5, 6, 7, 8],
-    placement: {
-      mirrorWidth: null,
-      mirrorHeight: null,
-      offset: { x: 0, y: 0 },
-    },
-  };
-}
+import { fakeAdapter, progress, squarePlan } from "./job-fixtures.js";
 
 function status(x: number, y: number): MachineStatus {
   const position = { x, y, z: 0 };
@@ -85,46 +38,6 @@ function status(x: number, y: number): MachineStatus {
     accessories: null,
     line: null,
   };
-}
-
-function fakeAdapter(current: JobProgress | null = null) {
-  let emit: (progress: JobProgress) => void = () => {};
-  const adapter = {
-    pickFile: vi.fn(async (_profile: MachineProfile | null): Promise<PickedFile | null> => ({
-      name: "sample-job.gc",
-      preflight: {
-        checks: [{ id: "machineReady", level: "pass", title: "Machine idle", detail: null }],
-      },
-      frameRefusal: null,
-    })),
-    runFile: vi.fn(
-      async (_profile: MachineProfile | null, _acknowledged: PreflightCheckId[]) => "sample-job.gc",
-    ),
-    preflight: vi.fn(async (_job: unknown): Promise<Preflight> => ({
-      checks: [
-        {
-          id: "machineReady",
-          level: "pass",
-          title: "Machine idle",
-          detail: null,
-        },
-      ],
-    })),
-    runDocument: vi.fn(async (job: { name: string }) => squarePlan(job.name)),
-    frame: vi.fn(async (_request: FrameRequest) => "Frame"),
-    frameFile: vi.fn(async (_profile: MachineProfile | null, _shape: FrameShape) => "Frame"),
-    current: vi.fn(async () => current),
-    pause: vi.fn(async () => {}),
-    resume: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
-    stopAndWait: vi.fn(async () => {}),
-    setOverride: vi.fn(async (_kind: OverrideKind, _percent: number) => {}),
-    onProgress: vi.fn(async (handler: (progress: JobProgress) => void) => {
-      emit = handler;
-      return () => {};
-    }),
-  } satisfies JobAdapter;
-  return { adapter, emit: (p: JobProgress) => emit(p) };
 }
 
 describe("MachineJob", () => {
@@ -461,11 +374,7 @@ describe("MachineJob", () => {
     expect(run.remaining).toBeCloseTo(2.5);
     expect(run.point.head).toEqual({ x: 20, y: 15 });
 
-    emit({
-      ...progress({ state: "finished" }, 9, 9),
-      name: "Tag",
-      elapsedMs: 5_000,
-    });
+    emit({ ...progress({ state: "finished" }, 9, 9), name: "Tag", elapsedMs: 5_000 });
     expect(run.completed).toBe(5);
     expect(run.outcome).toEqual({
       state: { state: "finished" },
@@ -527,6 +436,109 @@ describe("MachineJob", () => {
     await job.start();
     emit(progress({ state: "running" }, 5, null));
     expect(job.fraction).toBeNull();
+  });
+});
+
+describe("onStarted", () => {
+  const bounds = {
+    id: "bounds",
+    level: "warn",
+    title: "Job leaves the bed",
+    detail: "By 5 mm.",
+  } as const;
+  const idle = {
+    id: "machineReady",
+    level: "pass",
+    title: "Machine idle",
+    detail: null,
+  } as const;
+  const withWarning: PickedFile = {
+    name: "logo.nc",
+    preflight: { checks: [idle, bounds] },
+    frameRefusal: null,
+  };
+  const frameRequest = {
+    document: emptyDocument(),
+    profile: null,
+    placement: { startFrom: "absolute", anchor: "center" },
+    shape: "box",
+  } as const;
+  const designJob: DocumentJob = {
+    document: emptyDocument(),
+    profile: null,
+    placement: { startFrom: "absolute", anchor: "bottomLeft" },
+    name: "Tag",
+    acknowledged: [],
+  };
+
+  function setup() {
+    const { adapter, emit } = fakeAdapter();
+    const job = new MachineJob(adapter, new Lifecycle());
+    const started = vi.fn();
+    const cleanup = job.onStarted(started);
+    return { adapter, emit, job, started, cleanup };
+  }
+
+  it("fires when a design run starts, not when it is refused", async () => {
+    const { adapter, job, started } = setup();
+    expect(await job.runDocument(designJob)).toBe(true);
+    expect(started).toHaveBeenCalledOnce();
+    adapter.runDocument.mockRejectedValueOnce(new Error("A job is already running."));
+    expect(await job.runDocument(designJob)).toBe(false);
+    expect(started).toHaveBeenCalledOnce();
+  });
+
+  it("fires when a file starts directly or from its checklist", async () => {
+    const { adapter, job, started } = setup();
+    await job.runFile();
+    expect(started).toHaveBeenCalledOnce();
+
+    adapter.pickFile.mockResolvedValueOnce(withWarning);
+    await job.runFile();
+    expect(job.fileChecklist).not.toBeNull();
+    expect(started).toHaveBeenCalledOnce();
+    expect(await job.startFile()).toBe(true);
+    expect(started).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't fire for a cancelled pick or checklist, or a refused file", async () => {
+    const { adapter, job, started } = setup();
+    adapter.pickFile.mockResolvedValueOnce(null);
+    await job.runFile();
+
+    adapter.pickFile.mockResolvedValueOnce(withWarning);
+    await job.runFile();
+    job.cancelFile();
+
+    adapter.pickFile.mockResolvedValueOnce(withWarning);
+    adapter.runFile.mockRejectedValueOnce(new Error("Not connected."));
+    await job.runFile();
+    expect(await job.startFile()).toBe(false);
+
+    adapter.runFile.mockRejectedValueOnce(new Error("Not connected."));
+    await job.runFile();
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it("doesn't fire for a frame or a file frame", async () => {
+    const { adapter, job, started } = setup();
+    expect(await job.frame(frameRequest)).toBe(true);
+    adapter.pickFile.mockResolvedValueOnce(withWarning);
+    await job.runFile();
+    expect(await job.frameFile("box")).toBe(true);
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it("doesn't fire as the job runs and ends, and stops after the cleanup", async () => {
+    const { emit, job, started, cleanup } = setup();
+    await job.start();
+    emit(progress({ state: "running" }));
+    emit(progress({ state: "paused" }, 10));
+    emit(progress({ state: "finished" }, 40));
+    expect(started).not.toHaveBeenCalled();
+    cleanup();
+    await job.runFile();
+    expect(started).not.toHaveBeenCalled();
   });
 });
 

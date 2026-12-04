@@ -12,7 +12,13 @@
   import PreflightChecklist from "#lib/machine/PreflightChecklist.svelte";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import { formatPosition, mm } from "#lib/machine/status.js";
-  import { ANCHORS, START_FROM, frameLaserLabel, jobSetup as setup } from "./job-setup.svelte.js";
+  import {
+    ANCHORS,
+    START_FROM,
+    frameLaserLabel,
+    jobSetup as setup,
+    startJobHint,
+  } from "./job-setup.svelte.js";
 
   /**
    * Mount once per window: the Export GCode and Start job actions, the job
@@ -36,7 +42,7 @@
         group: "Machine",
         keywords: ["run", "send", "cut", "engrave", "gcode"],
         enabled: () => setup.available && machine.connected && !machineJob.active,
-        hint: "Connect a machine, with no job running, to start a job",
+        hint: () => startJobHint(machineJob),
         run: () => setup.open("run"),
       },
       {

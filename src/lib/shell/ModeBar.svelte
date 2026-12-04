@@ -5,7 +5,11 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
+  import { innerWidth } from "svelte/reactivity/window";
+  import { machineJob } from "#lib/machine/job.svelte.js";
   import JobTimeEstimate from "#lib/toolpath/JobTimeEstimate.svelte";
+  import { JobStrip, NARROW_WINDOW } from "./job-strip.svelte.js";
+  import JobStripView from "./JobStrip.svelte";
   import {
     modeActionId,
     WORKSPACE_MODES,
@@ -15,9 +19,15 @@
 
   /**
    * The row under the top bar: the workspace modes on the left; the job
-   * estimate, Frame and Run on the right, the same in every mode. Not a
-   * window drag region.
+   * strip (while a job runs outside Machine), the job estimate, Frame and
+   * Run on the right. Not a window drag region.
    */
+
+  const strip = new JobStrip({
+    workspace,
+    job: machineJob,
+    width: () => innerWidth.current ?? NARROW_WINDOW,
+  });
 
   const icons = { prepare: PencilRuler, preview: Eye, machine: Cog } as const;
 
@@ -52,6 +62,13 @@
               class="px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90"
             >
               <Icon />{mode.label}
+              {#if mode.id === "machine" && strip.dot}
+                <span
+                  data-testid="job-running-dot"
+                  class="size-1.5 rounded-full bg-primary in-data-[state=on]:bg-primary-foreground"
+                ></span>
+                <span class="sr-only">(job running)</span>
+              {/if}
             </ToggleGroup.Item>
           {/snippet}
         </Tooltip.Trigger>
@@ -63,7 +80,8 @@
     {/each}
   </ToggleGroup.Root>
 
-  <div class="ml-auto flex items-center gap-1">
+  <div class="ml-auto flex min-w-0 items-center gap-1">
+    <JobStripView {strip} />
     <JobTimeEstimate />
     {#each buttons as button (button.id)}
       {@const action = registry.get(button.id)}

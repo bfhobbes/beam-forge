@@ -39,6 +39,15 @@ export class Workspace {
   }
 
   /**
+   * Switches to Machine whenever a design run or a file run starts (see
+   * `MachineJob.onStarted`), from any mode. Nothing switches back when the
+   * job ends. Returns the cleanup.
+   */
+  followJobStarts(job: { onStarted(listener: () => void): () => void }): () => void {
+    return job.onStarted(() => this.show("machine"));
+  }
+
+  /**
    * The design takes selection, drawing and edits, and the tool rail and
    * Fills / Snap toggles show: Prepare only.
    */
