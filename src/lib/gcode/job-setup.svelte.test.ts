@@ -73,6 +73,8 @@ function setup(overrides: Partial<JobSetupDeps> = {}) {
   const run = vi.fn(async (_job: DocumentJob) => true);
   const frame = vi.fn(async (_request: FrameRequest) => true);
   const preflight = vi.fn(async (_job: DocumentJob): Promise<Preflight | null> => allPass);
+  const checks = vi.fn(async (_job: DocumentJob): Promise<Preflight> => allPass);
+  let runError = "The machine is busy.";
   // Not asking about framing unless a test wants it.
   const prefs = new PreflightPrefs();
   prefs.askFramed = false;
@@ -81,8 +83,9 @@ function setup(overrides: Partial<JobSetupDeps> = {}) {
     run,
     frame,
     preflight,
+    checks,
     prefs,
-    runError: () => "The machine is busy.",
+    runError: () => runError,
     jobActive: () => false,
     lifecycle,
     document: () => emptyDocument(),
@@ -103,8 +106,10 @@ function setup(overrides: Partial<JobSetupDeps> = {}) {
     run,
     frame,
     preflight,
+    checks,
     prefs,
     deps,
+    setRunError: (error: string) => (runError = error),
     connect: (at: Position | null = { x: 100, y: 50, z: 0 }) => {
       connected = true;
       position = at;
@@ -414,5 +419,110 @@ describe("JobSetup", () => {
     await job.refresh();
     expect(job.problem).toBe(PREVIEW_NO_GCODE);
     expect(job.canConfirm).toBe(false);
+  });
+
+  describe("Preview panel", () => {
+    it("refreshes the summary without a dialog open, following placement changes", async () => {
+      const { job, adapter } = setup();
+      const stop = job.watch();
+      expect(job.mode).toBeNull();
+      await vi.waitFor(() => expect(job.summary).toEqual(summary));
+
+      const moved = { ...summary, bounds: { min: { x: 0, y: 0 }, max: { x: 40, y: 20 } } };
+      adapter.summary.mockResolvedValueOnce(moved);
+      job.setAnchor("center");
+      await vi.waitFor(() => expect(job.summary).toEqual(moved));
+      expect(adapter.summary).toHaveBeenLastCalledWith(
+        expect.objectContaining({ placement: { startFrom: "absolute", anchor: "center" } }),
+      );
+
+      // Unwatched and no dialog: placement changes don't re-plan.
+      stop();
+      adapter.summary.mockClear();
+      job.setAnchor("top");
+      expect(adapter.summary).not.toHaveBeenCalled();
+
+      await job.refreshSummary();
+      expect(adapter.summary).toHaveBeenCalledOnce();
+    });
+
+    it("runs the live checks without touching the job's error", async () => {
+      const doc = emptyDocument();
+      const { job, checks, preflight, prefs, connect } = setup({ document: () => doc });
+      prefs.askFramed = true;
+      await job.refreshChecks();
+      expect(checks).not.toHaveBeenCalled();
+      expect(job.liveChecklist).toBeNull();
+
+      connect();
+      await job.refreshChecks();
+      expect(preflight).not.toHaveBeenCalled();
+      expect(checks).toHaveBeenCalledWith(expect.objectContaining({ name: "Coaster" }));
+      const framing = () => job.liveChecklist?.find((item) => item.id === "framed");
+      expect(framing()?.level).toBe("warn");
+      // Framing answers it, without running the checks again.
+      await job.frame();
+      expect(framing()?.level).toBe("pass");
+
+      checks.mockRejectedValueOnce(new Error("The machine isn't responding."));
+      await job.refreshChecks();
+      expect(job.liveChecklist).toBeNull();
+      expect(job.checksProblem).toBe("The machine isn't responding.");
+      expect(job.error).toBe("");
+    });
+  });
+
+  describe("Run", () => {
+    it("from Prepare opens the dialog on its settings step", async () => {
+      const { job, run, preflight, connect } = setup();
+      connect();
+      await job.startJob({ placed: false });
+      expect(job.mode).toBe("run");
+      expect(job.checklist).toBeNull();
+      expect(preflight).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("from Preview starts without opening the dialog when every check passes", async () => {
+      const { job, run, preflight, connect } = setup();
+      connect();
+      await job.startJob({ placed: true });
+      expect(preflight).toHaveBeenCalledOnce();
+      expect(run).toHaveBeenCalledOnce();
+      expect(job.mode).toBeNull();
+      expect(job.busy).toBe(false);
+    });
+
+    it("from Preview opens on the checklist with a warning, and Back closes it", async () => {
+      const { job, run, preflight, connect } = setup();
+      preflight.mockResolvedValue(offTheBed);
+      connect();
+      await job.startJob({ placed: true });
+      expect(run).not.toHaveBeenCalled();
+      expect(job.mode).toBe("run");
+      expect(job.checklist?.map((item) => item.level)).toEqual(["pass", "warn"]);
+
+      job.back();
+      expect(job.mode).toBeNull();
+      expect(job.checklist).toBeNull();
+
+      // Confirming the checklist starts the job.
+      await job.startJob({ placed: true });
+      await job.confirm();
+      expect(run.mock.lastCall?.[0].acknowledged).toEqual(["bounds"]);
+      expect(job.mode).toBeNull();
+    });
+
+    it("from Preview shows the dialog when the job can't start", async () => {
+      const { job, run, preflight, connect, setRunError } = setup();
+      connect();
+      preflight.mockResolvedValueOnce(null);
+      setRunError("Connect to the machine first.");
+      await job.startJob({ placed: true });
+      expect(run).not.toHaveBeenCalled();
+      expect(job.mode).toBe("run");
+      expect(job.error).toBe("Connect to the machine first.");
+      expect(job.checklist).toBeNull();
+    });
   });
 });
