@@ -120,6 +120,7 @@ export class MachineJob {
 
   readonly #log: (note: string) => void;
   readonly #files: FileRunOptions;
+  readonly #started = new Set<() => void>();
 
   /**
    * `log` records each finished design run's time against its estimate;
@@ -155,6 +156,16 @@ export class MachineJob {
     const total = this.progress?.total;
     if (!this.progress || !total) return null;
     return Math.min(1, this.progress.acknowledged / total);
+  }
+
+  /**
+   * Calls `listener` each time a design run or a file run starts: not a
+   * frame, a refused or failed start, or a cancelled checklist. Returns the
+   * cleanup.
+   */
+  onStarted(listener: () => void): () => void {
+    this.#started.add(listener);
+    return () => this.#started.delete(listener);
   }
 
   /** Follows job progress. Returns the cleanup. */
@@ -256,11 +267,17 @@ export class MachineJob {
     }
   }
 
-  #startFile(items: readonly ChecklistItem[]): Promise<boolean> {
-    return this.#run(
+  async #startFile(items: readonly ChecklistItem[]): Promise<boolean> {
+    const started = await this.#run(
       () => this.#adapter.runFile(this.#files.profile(), acknowledgements(items)),
       true,
     );
+    if (started) this.#notifyStarted();
+    return started;
+  }
+
+  #notifyStarted(): void {
+    for (const listener of this.#started) listener();
   }
 
   /**
@@ -269,7 +286,7 @@ export class MachineJob {
    * whether it started; `error` says why not.
    */
   async runDocument(job: DocumentJob): Promise<boolean> {
-    return this.#run(async () => {
+    const started = await this.#run(async () => {
       const seen = this.#updates;
       const plan = await this.#adapter.runDocument(job);
       const run = new DesignRun(plan);
@@ -277,6 +294,8 @@ export class MachineJob {
       if (this.#updates !== seen && this.progress) this.#follow(run, this.progress);
       this.run = run;
     }, true);
+    if (started) this.#notifyStarted();
+    return started;
   }
 
   /** The pre-run checklist for `job`, or null if it couldn't be made; `error` says why. */

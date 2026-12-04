@@ -65,6 +65,8 @@
   onMount(() => startConsole(machineConsole, () => connection.connected));
   // A running job holds the app busy, so it is followed app-wide too.
   onMount(() => startJob(machineJob, () => connection.connected));
+  // Starting a design run or a file run shows it in Machine; nothing switches back.
+  onMount(() => workspace.followJobStarts(machineJob));
   // Sent at startup so the backend holds the lock (or not) for any job.
   onMount(() => {
     const started = keepAwake.start();

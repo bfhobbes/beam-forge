@@ -102,6 +102,16 @@ export interface JobSetupDeps {
   storage?: Storage;
 }
 
+/** Why "Start job…" is disabled: a job is running (named), or no machine is connected. */
+export function startJobHint(job: {
+  readonly active: boolean;
+  readonly progress: { readonly name: string } | null;
+}): string {
+  return job.active
+    ? `A job is running (${job.progress?.name ?? "unnamed"})`
+    : "Connect a machine, with no job running, to start a job";
+}
+
 /** How a frame runs, in words, so the user knows whether the laser fires. */
 export function frameLaserLabel(profile: MachineProfile | null): string {
   const power = profile?.framePower ?? 0;

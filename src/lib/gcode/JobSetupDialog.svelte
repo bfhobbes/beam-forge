@@ -13,7 +13,7 @@
   import { workspace } from "#lib/shell/workspace.svelte.js";
   import JobBounds from "./JobBounds.svelte";
   import JobPlacementControls from "./JobPlacementControls.svelte";
-  import { frameLaserLabel, jobSetup as setup } from "./job-setup.svelte.js";
+  import { frameLaserLabel, jobSetup as setup, startJobHint } from "./job-setup.svelte.js";
 
   /**
    * Mount once per window: the Export GCode and Start job actions, the job
@@ -37,7 +37,7 @@
         group: "Machine",
         keywords: ["run", "send", "cut", "engrave", "gcode"],
         enabled: () => setup.available && machine.connected && !machineJob.active && !setup.busy,
-        hint: "Connect a machine, with no job running, to start a job",
+        hint: () => startJobHint(machineJob),
         // Preview's panel already shows the placement, so Run there skips
         // the settings step.
         run: () => void setup.startJob({ placed: workspace.mode === "preview" }),
