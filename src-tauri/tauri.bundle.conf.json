@@ -1,6 +1,11 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
-    "externalBin": ["binaries/bf-simulator"]
+    "externalBin": ["binaries/bf-simulator"],
+    "linux": {
+      "deb": {
+        "depends": ["libxkbcommon-x11-0", "libgl1", "libegl1"]
+      }
+    }
   }
 }

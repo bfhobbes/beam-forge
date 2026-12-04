@@ -117,7 +117,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev libudev-dev build-essential file xdg-utils xvfb
+            libxdo-dev libssl-dev libudev-dev build-essential file xdg-utils xvfb \
+            libxkbcommon-x11-0 libgl1-mesa-dri libegl1
       - uses: actions/setup-node@v4
         with:
           node-version: "24.15.0"

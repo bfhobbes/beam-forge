@@ -2,7 +2,8 @@
 // release binary size, start-up to first frame, idle CPU and burn view frame
 // time with 10k segments. See "Spike results" in docs/research/egui-evaluation.md.
 //
-// Build first: `npm run sim:stage` (Tauri simulator, release, frontend embedded)
+// Build first: `npm run tauri -w simulator -- build --no-bundle` (Tauri simulator,
+// release, frontend embedded)
 // and `cargo build --release -p bf-simulator-egui --bin bf-simulator-egui
 // --example stream_job`. Then, from the repo root:
 //
