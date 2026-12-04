@@ -7,6 +7,7 @@
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import { innerWidth } from "svelte/reactivity/window";
   import { machineJob } from "#lib/machine/job.svelte.js";
+  import JogPopover from "#lib/machine/JogPopover.svelte";
   import JobTimeEstimate from "#lib/toolpath/JobTimeEstimate.svelte";
   import { JobStrip, NARROW_WINDOW } from "./job-strip.svelte.js";
   import JobStripView from "./JobStrip.svelte";
@@ -19,8 +20,9 @@
 
   /**
    * The row under the top bar: the workspace modes on the left; the job
-   * strip (while a job runs outside Machine), the job estimate, Frame and
-   * Run on the right. Not a window drag region.
+   * strip (while a job runs outside Machine), the machine chip (opening the
+   * jog popover), the job estimate, Frame and Run on the right. Not a window
+   * drag region.
    */
 
   const strip = new JobStrip({
@@ -82,6 +84,7 @@
 
   <div class="ml-auto flex min-w-0 items-center gap-1">
     <JobStripView {strip} />
+    <JogPopover />
     <JobTimeEstimate />
     {#each buttons as button (button.id)}
       {@const action = registry.get(button.id)}

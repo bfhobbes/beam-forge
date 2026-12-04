@@ -275,6 +275,7 @@ export class JobSetup {
 
   /** Makes the head's position the user origin, and starts from it. */
   async setUserOrigin(): Promise<void> {
+    this.error = "";
     const position = this.#deps.position();
     if (!position) return;
     const saved = await this.#deps.saveProfile({ userOrigin: { x: position.x, y: position.y } });
