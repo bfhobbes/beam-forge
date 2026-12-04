@@ -4,14 +4,17 @@
   import { onMount, untrack } from "svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
   import DesignCanvas from "#lib/canvas/DesignCanvas.svelte";
-  import { MISSING_LAYER_COLOR } from "#lib/canvas/scene.js";
   import { viewPrefs } from "#lib/canvas/view-prefs.svelte.js";
   import { Toggle } from "#lib/components/ui/toggle/index.js";
   import { editor } from "#lib/document/editor.svelte.js";
+  import JobCard from "#lib/machine/JobCard.svelte";
+  import { machineJob } from "#lib/machine/job.svelte.js";
+  import { jobViewLabel } from "#lib/machine/job-view.js";
   import { machineSettings } from "#lib/machine/settings.svelte.js";
   import type { Point } from "#lib/document/model.js";
   import ToolpathBar from "#lib/toolpath/ToolpathBar.svelte";
   import { toolpathPreview as preview } from "#lib/toolpath/preview.svelte.js";
+  import { jobDrawing, layerColors } from "#lib/toolpath/job-drawing.js";
   import type { ToolpathDrawing } from "#lib/toolpath/render.js";
   import { fontList } from "#lib/text/fonts.svelte.js";
   import { textEditing } from "#lib/text/text-editing.svelte.js";
@@ -21,8 +24,9 @@
   /**
    * The canvas region, mounted in every workspace mode so zoom and pan
    * survive switching. Prepare edits the design; Preview shows its toolpath
-   * with the playback bar docked below; Machine shows the design read-only,
-   * or the running job's toolpath. `cursor` is the pointer's position on the
+   * with the playback bar docked below; Machine shows the running (or last)
+   * design run's toolpath, or else the design read-only, with the job card
+   * docked below. `cursor` is the pointer's position on the
    * bed in mm. After a drawing tool finishes a shape, `tool` goes back to select.
    */
   let {
@@ -31,15 +35,18 @@
   }: { tool?: ToolId; cursor?: Point | null } = $props();
 
   const drawing = $derived.by((): ToolpathDrawing | null => {
+    if (workspace.showsJob) {
+      // The job's own toolpath, apart from the design preview's playback.
+      return machineJob.run ? jobDrawing(machineJob.run, editor.doc.layers) : null;
+    }
     const { timeline, progress } = preview;
     if (!workspace.showsToolpath || !timeline || !progress) return null;
-    const colors = timeline.layers.map(
-      (layer) =>
-        editor.doc.layers.find((candidate) => candidate.id === layer.layerId)?.color ??
-        MISSING_LAYER_COLOR,
-    );
-    return { timeline, colors, progress };
+    return { timeline, colors: layerColors(timeline, editor.doc.layers), progress };
   });
+  /** Over the read-only design while a file or a frame runs. */
+  const jobLabel = $derived(
+    workspace.showsJob ? jobViewLabel(machineJob.progress, machineJob.run !== null) : null,
+  );
 
   // Fonts load when the text tool is first picked, so new text starts in an installed family.
   $effect(() => {
@@ -98,6 +105,14 @@
       snapToGrid={viewPrefs.snapToGrid}
       bind:cursor
     />
+    {#if jobLabel}
+      <p
+        role="status"
+        class="pointer-events-none absolute top-7 left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2 truncate rounded-md border bg-background/90 px-3 py-1 text-xs shadow-sm"
+      >
+        {jobLabel}
+      </p>
+    {/if}
     {#if workspace.editing}
       <div class="absolute top-7 right-2 flex gap-2">
         <Toggle
@@ -126,4 +141,5 @@
   <div class:hidden={!workspace.showsToolpath}>
     <ToolpathBar />
   </div>
+  {#if workspace.showsJob}<JobCard />{/if}
 </section>

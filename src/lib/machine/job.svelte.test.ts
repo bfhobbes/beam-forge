@@ -494,6 +494,10 @@ describe("MachineJob", () => {
     expect(log).toEqual(["Tag finished in 0:05, estimated 0:04 (+21%)"]);
     emit({ ...progress({ state: "finished" }, 9, 9), name: "Tag", elapsedMs: 5_000 });
     expect(log).toHaveLength(1);
+    // The ended run stays, with its outcome, for Machine to show until the next job.
+    expect(job.run).toBe(run);
+    expect(job.active).toBe(false);
+    expect(job.run?.outcome?.state).toEqual({ state: "finished" });
 
     // Another job ends the run.
     await job.runFile();

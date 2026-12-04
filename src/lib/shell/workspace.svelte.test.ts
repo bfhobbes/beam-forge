@@ -40,9 +40,8 @@ const press = (key: string, extra: { ctrlKey?: boolean; shiftKey?: boolean } = {
 });
 
 /** A window's worth of actions over a design with one selected rectangle. */
-function setup() {
-  const following = { job: false };
-  const workspace = new Workspace({ followingJob: () => following.job });
+function setup({ testGridAvailable = true } = {}) {
+  const workspace = new Workspace();
   const editor = new DocumentEditor(new Lifecycle());
   editor.execute(insert([rect("a"), rect("b")]));
   const selection = new Selection(editor);
@@ -70,6 +69,7 @@ function setup() {
   let tab: InspectorTab = "properties";
   const reopen = vi.fn();
   const openDialog = vi.fn();
+  const openTestGrid = vi.fn();
   let tool = "select";
   const registry = new ActionRegistry({ mac: false, storage: null });
   registry.register(
@@ -84,6 +84,7 @@ function setup() {
       showTab: (next) => (tab = next),
       art: { available: true, canSaveSelection: true, openDialog, importLightBurn: () => {} },
       setup: { available: true, reopen },
+      testGrid: { available: testGridAvailable, open: openTestGrid },
     }),
     ...toolpathActions(preview, workspace),
   );
@@ -99,8 +100,8 @@ function setup() {
     preview,
     registry,
     enabled,
-    following,
     reopen,
+    openTestGrid,
     tab: () => tab,
     tool: () => tool,
   };
@@ -212,6 +213,26 @@ describe("workspace modes", () => {
     expect(workspace.mode).toBe("prepare");
   });
 
+  it("test-grid.open opens the material test grid from Prepare", () => {
+    const { workspace, registry, enabled, openTestGrid } = setup();
+    const action = registry.get("test-grid.open");
+    expect(action?.title).toBe("Material test grid…");
+    expect(action?.group).toBe("Art");
+    workspace.show("machine");
+    expect(enabled("test-grid.open")).toBe(true);
+    registry.run("test-grid.open");
+    expect(workspace.mode).toBe("prepare");
+    expect(openTestGrid).toHaveBeenCalledOnce();
+  });
+
+  it("test-grid.open is disabled without the test grid (browser preview)", () => {
+    const { registry, enabled } = setup({ testGridAvailable: false });
+    expect(enabled("test-grid.open")).toBe(false);
+    expect(registry.hint(registry.get("test-grid.open")!)).toBe(
+      "The material test grid needs the desktop app",
+    );
+  });
+
   it("plans the toolpath only in Preview", () => {
     const { workspace } = setup();
     expect(workspace.plansToolpath).toBe(false);
@@ -221,20 +242,21 @@ describe("workspace modes", () => {
     expect(workspace.plansToolpath).toBe(false);
   });
 
-  it("shows the toolpath in Preview, and in Machine only while following a job", () => {
-    const { workspace, following } = setup();
+  it("shows the design's toolpath in Preview and the job in Machine", () => {
+    const { workspace } = setup();
     workspace.show("preview");
     expect(workspace.showsToolpath).toBe(true);
+    expect(workspace.showsJob).toBe(false);
     workspace.show("machine");
     expect(workspace.showsToolpath).toBe(false);
-    following.job = true;
-    expect(workspace.showsToolpath).toBe(true);
+    expect(workspace.showsJob).toBe(true);
     workspace.show("prepare");
     expect(workspace.showsToolpath).toBe(false);
+    expect(workspace.showsJob).toBe(false);
   });
 
-  it("plays the toolpath only in Preview with a plan, not while following a job", async () => {
-    const { workspace, preview, enabled, registry, following } = setup();
+  it("plays the toolpath only in Preview with a plan", async () => {
+    const { workspace, preview, enabled, registry } = setup();
     workspace.show("preview");
     expect(enabled("view.toolpath-play")).toBe(false);
     await preview.refresh();
@@ -245,8 +267,5 @@ describe("workspace modes", () => {
       workspace.show(mode);
       expect(enabled("view.toolpath-play"), mode).toBe(false);
     }
-    workspace.show("preview");
-    following.job = true;
-    expect(enabled("view.toolpath-play")).toBe(false);
   });
 });

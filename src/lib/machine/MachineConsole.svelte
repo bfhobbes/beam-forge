@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Eraser, RotateCcw, SendHorizontal } from "@lucide/svelte";
+  import { ChevronDown, Eraser, RotateCcw, SendHorizontal } from "@lucide/svelte";
   import { actions } from "#lib/actions/registry.svelte.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -7,6 +7,9 @@
   import { QUICK_COMMANDS } from "./console-actions.js";
   import { explain, machineConsole, type ConsoleEntry } from "./console.svelte.js";
   import { machine } from "./connection.svelte.js";
+
+  /** Given, the heading collapses the console (Machine's side column). */
+  let { oncollapse }: { oncollapse?: () => void } = $props();
 
   let input = $state("");
   let log = $state<HTMLElement>();
@@ -67,7 +70,20 @@
 
 <section aria-label="Machine console" class="space-y-2">
   <div class="flex items-center justify-between gap-2">
-    <h3 class="text-sm font-medium">Console</h3>
+    {#if oncollapse}
+      <h3 class="text-sm font-medium">
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded hover:text-foreground/80"
+          aria-expanded="true"
+          onclick={oncollapse}
+        >
+          <ChevronDown class="size-4" />Console
+        </button>
+      </h3>
+    {:else}
+      <h3 class="text-sm font-medium">Console</h3>
+    {/if}
     <div class="flex items-center gap-1">
       <Toggle
         size="sm"

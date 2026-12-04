@@ -3,6 +3,7 @@ import type { Toolpath } from "#lib/bindings/gcode/Toolpath.js";
 import { emptyDocument } from "#lib/document/model.js";
 import { DEFAULT_PLACEMENT } from "#lib/gcode/job-setup.svelte.js";
 import { PREVIEW_NO_TOOLPATH, previewToolpath, type ToolpathAdapter } from "./adapter.js";
+import { DesignRun } from "#lib/machine/run.svelte.js";
 import { ToolpathPreview } from "./preview.svelte.js";
 import { atFeedRate } from "./fixtures.js";
 
@@ -85,17 +86,6 @@ describe("toolpath preview", () => {
     expect(store.time).toBe(0);
   });
 
-  it("can follow a running job instead of the clock", async () => {
-    const { store } = preview(fixed(oneSecond()));
-    await store.refresh();
-    store.scrub(0);
-    store.external = { completed: 1 };
-    expect(store.progress?.completed).toBe(1);
-    expect(store.progress?.head).toEqual({ x: 10, y: 0 });
-    store.external = { completed: 0, head: { x: 3, y: 0 } };
-    expect(store.progress?.head).toEqual({ x: 3, y: 0 });
-  });
-
   it("keeps the newest plan when refreshes overlap", async () => {
     const resolvers: ((toolpath: Toolpath) => void)[] = [];
     const { store } = preview({
@@ -119,28 +109,60 @@ describe("toolpath preview", () => {
     expect(store.problem).toBe(PREVIEW_NO_TOOLPATH);
   });
 
-  it("follows a running job's toolpath without re-planning, then goes back", async () => {
+  it("plays the design back while a design run advances, sharing nothing", async () => {
     const { store, requests } = preview(fixed(oneSecond("design")));
-    const running = oneSecond("job");
-    store.follow(running, { completed: 0, head: { x: 4, y: 0 } });
-    expect(store.toolpath).toBe(running);
-    expect(store.progress?.head).toEqual({ x: 4, y: 0 });
-
-    // Edits to the design meanwhile don't replace the job's path.
     await store.refresh();
-    expect(requests).toHaveLength(0);
-    store.follow(running, { completed: 1 });
-    expect(store.progress?.completed).toBe(1);
+    const run = new DesignRun({
+      name: "Job",
+      toolpath: oneSecond("job"),
+      moveLines: [3],
+      placement: { mirrorWidth: null, mirrorHeight: null, offset: { x: 0, y: 0 } },
+    });
+    store.playPause();
+    store.tick(250);
 
-    // Unfollowing keeps the job's path, whole, until the next plan.
-    store.unfollow();
-    expect(store.external).toBeNull();
-    expect(store.toolpath).toBe(running);
-    expect(store.atEnd).toBe(true);
-    expect(requests).toHaveLength(0);
+    // The job moves on; the preview's playhead and plan don't.
+    run.onProgress({
+      name: "Job",
+      state: { state: "running" },
+      acknowledged: 3,
+      total: 4,
+      elapsedMs: 0,
+    });
+    run.onStatus({
+      state: { name: "run" },
+      machinePosition: { x: 8, y: 0, z: 0 },
+      workPosition: { x: 8, y: 0, z: 0 },
+      workOffset: { x: 0, y: 0, z: 0 },
+      feed: 600,
+      spindle: 500,
+      overrides: { feed: 100, rapid: 100, spindle: 100 },
+      buffer: null,
+      pins: {
+        limitX: false,
+        limitY: false,
+        limitZ: false,
+        probe: false,
+        door: false,
+        hold: false,
+        softReset: false,
+        cycleStart: false,
+      },
+      accessories: null,
+      line: null,
+    });
+    expect(run.point.head).toEqual({ x: 8, y: 0 });
+    expect(store.playing).toBe(true);
+    expect(store.progress?.head.x).toBeCloseTo(2.5);
+    expect(store.timeline?.layers[0]?.layerId).toBe("design");
+
+    // Playback carries on, and re-planning the design leaves the run alone.
+    store.tick(250);
+    expect(store.progress?.head.x).toBeCloseTo(5);
     await store.refresh();
-    expect(requests).toHaveLength(1);
-    expect(store.toolpath?.plan.layers[0]!.layerId).toBe("design");
+    expect(requests).toHaveLength(2);
+    expect(run.timeline.layers[0]?.layerId).toBe("job");
+    expect(run.point.head).toEqual({ x: 8, y: 0 });
   });
 
   it("pausing stops playback where it is", async () => {
