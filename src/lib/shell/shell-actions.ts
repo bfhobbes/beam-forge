@@ -18,15 +18,26 @@ export interface ShellActionDeps {
     readonly available: boolean;
     reopen: () => void;
   };
+  /** The material test grid dialog: it adds a speed × power grid to the design. */
+  testGrid: {
+    readonly available: boolean;
+    open: () => void;
+  };
 }
 
 const NEEDS_DESKTOP = "The art library needs the desktop app";
 
 /**
- * The window's art library and machine setup actions. Each goes to the mode
+ * The window's art library, material test grid and machine setup actions. Each goes to the mode
  * (and inspector tab) where its panel lives.
  */
-export function shellActions({ workspace, showTab, art, setup }: ShellActionDeps): Action[] {
+export function shellActions({
+  workspace,
+  showTab,
+  art,
+  setup,
+  testGrid,
+}: ShellActionDeps): Action[] {
   const showArt = () => {
     workspace.show("prepare");
     showTab("art");
@@ -78,6 +89,19 @@ export function shellActions({ workspace, showTab, art, setup }: ShellActionDeps
         },
       },
     ]),
+    // The grid is added to the design, so it opens over Prepare.
+    {
+      id: "test-grid.open",
+      title: "Material test grid…",
+      group: "Art",
+      keywords: ["test", "grid", "material", "speed", "power", "calibrate", "preset"],
+      enabled: () => testGrid.available,
+      hint: "The material test grid needs the desktop app",
+      run: () => {
+        workspace.show("prepare");
+        testGrid.open();
+      },
+    },
     {
       id: "machine.setup",
       title: "Set up this machine…",
