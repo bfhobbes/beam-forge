@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { Cog, Flag, Flame, Plug } from "@lucide/svelte";
+  import { Cog, Flag, Flame } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { jobSetup } from "#lib/gcode/job-setup.svelte.js";
   import { workspace } from "#lib/shell/workspace.svelte.js";
-  import { PREVIEW_UNAVAILABLE } from "./adapter.js";
   import { jogPopoverState, machineChip, NOT_READY, type ChipTone } from "./chip.js";
   import { machine } from "./connection.svelte.js";
+  import ConnectionRow from "./ConnectionRow.svelte";
   import { machineControl as control } from "./control.svelte.js";
   import JogGrid from "./JogGrid.svelte";
   import { formatPosition, mm } from "./status.js";
@@ -28,7 +28,7 @@
 
   const chip = $derived(machineChip(machine.state, machine.status));
   const position = $derived(machine.connected ? machine.status?.workPosition : null);
-  const ready = $derived(jogPopoverState(control, machine, position));
+  const ready = $derived(jogPopoverState(control, position));
   const userOrigin = $derived(jobSetup.userOrigin);
 
   // Closing (Escape, an outside click, Open Machine) stops a held jog; the
@@ -75,24 +75,10 @@
       </span>
     </div>
 
-    {#if !machine.available}
-      <p class="text-xs text-muted-foreground">{PREVIEW_UNAVAILABLE}</p>
-    {:else if ready.showConnect}
-      <Button
-        size="sm"
-        class="w-full"
-        disabled={!ready.canConnect}
-        title={ready.connectHint}
-        onclick={() => machine.connect()}
-      >
-        <Plug />Connect
-      </Button>
-      {#if !ready.canConnect}
-        <p class="text-xs text-muted-foreground">{ready.connectHint}</p>
-      {/if}
-      {#if machine.problem}
-        <p role="alert" class="text-sm text-destructive">{machine.problem}</p>
-      {/if}
+    <!-- Not connected: the shared port picker and Connect (and, in the
+         browser preview, its desktop-app note). -->
+    {#if !machine.connected}
+      <ConnectionRow />
     {/if}
 
     <JogGrid />

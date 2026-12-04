@@ -1,8 +1,6 @@
 import type { ConnectionState } from "#lib/bindings/ConnectionState.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
-import type { PortInfo } from "#lib/bindings/PortInfo.js";
 import type { Position } from "#lib/bindings/Position.js";
-import { PREVIEW_UNAVAILABLE } from "./adapter.js";
 import { stateLabel } from "./status.js";
 
 /**
@@ -49,14 +47,6 @@ export interface ControlView {
   readonly idle: boolean;
 }
 
-/** What the popover reads from the machine connection. */
-export interface ConnectionView {
-  readonly available: boolean;
-  readonly connected: boolean;
-  readonly state: ConnectionState;
-  readonly selectedPort: PortInfo | undefined;
-}
-
 export interface JogPopoverState {
   /** The jog arrows (and step clicks) take presses. */
   jog: boolean;
@@ -64,11 +54,6 @@ export interface JogPopoverState {
   idle: boolean;
   /** Set user origin here: idle with a known head position. */
   setUserOrigin: boolean;
-  /** Not connected: the popover offers Connect. */
-  showConnect: boolean;
-  /** Connect can run; else `connectHint` says why not. */
-  canConnect: boolean;
-  connectHint: string;
 }
 
 /**
@@ -78,24 +63,11 @@ export interface JogPopoverState {
  */
 export function jogPopoverState(
   control: ControlView,
-  connection: ConnectionView,
   position: Position | null | undefined,
 ): JogPopoverState {
-  const showConnect = connection.available && !connection.connected;
-  const connecting = connection.state.status === "connecting";
-  const connectHint = !connection.available
-    ? PREVIEW_UNAVAILABLE
-    : connecting
-      ? "Connecting…"
-      : connection.selectedPort
-        ? `Connect to ${connection.selectedPort.label}`
-        : "Choose a port in Machine first.";
   return {
     jog: control.canJog,
     idle: control.idle,
     setUserOrigin: control.idle && position != null,
-    showConnect,
-    canConnect: showConnect && !connecting && connection.selectedPort !== undefined,
-    connectHint,
   };
 }

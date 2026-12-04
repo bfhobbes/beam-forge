@@ -5,8 +5,7 @@ import type { MachineState } from "#lib/bindings/MachineState.js";
 import type { MachineStatus } from "#lib/bindings/MachineStatus.js";
 import type { PortInfo } from "#lib/bindings/PortInfo.js";
 import { Lifecycle } from "#lib/desktop/lifecycle.svelte.js";
-import { PREVIEW_UNAVAILABLE } from "./adapter.js";
-import { jogPopoverState, machineChip, type ConnectionView } from "./chip.js";
+import { jogPopoverState, machineChip } from "./chip.js";
 import { previewControl } from "./control-adapter.js";
 import { MachineControl } from "./control.svelte.js";
 
@@ -84,10 +83,8 @@ describe("machineChip", () => {
 
 function setup(state: MachineState = { name: "idle" }) {
   const machine = $state({
-    available: true,
     connected: true,
     state: connected,
-    selectedPort: port as PortInfo | undefined,
     status: status(state) as MachineStatus | null,
   });
   const job = $state({ active: false });
@@ -100,7 +97,7 @@ function setup(state: MachineState = { name: "idle" }) {
     new Lifecycle(),
   );
   const popover = () =>
-    jogPopoverState(control, machine as ConnectionView, machine.status?.workPosition);
+    jogPopoverState(control, machine.connected ? machine.status?.workPosition : null);
   return { machine, job, control, popover };
 }
 
@@ -111,7 +108,6 @@ describe("jogPopoverState", () => {
       jog: true,
       idle: true,
       setUserOrigin: true,
-      showConnect: false,
     });
   });
 
@@ -127,48 +123,15 @@ describe("jogPopoverState", () => {
     expect(popover()).toMatchObject({ jog: false, idle: false, setUserOrigin: false });
   });
 
-  it("disables every control and offers Connect when not connected", () => {
+  it("disables every control when not connected", () => {
     const { popover, machine } = setup();
     machine.connected = false;
     machine.state = disconnected;
-    expect(popover()).toMatchObject({
-      jog: false,
-      idle: false,
-      setUserOrigin: false,
-      showConnect: true,
-      canConnect: true,
-      connectHint: `Connect to ${port.label}`,
-    });
-  });
-
-  it("disables Connect with the reason when no port is chosen", () => {
-    const { popover, machine } = setup();
-    machine.connected = false;
-    machine.state = disconnected;
-    machine.selectedPort = undefined;
-    expect(popover()).toMatchObject({
-      showConnect: true,
-      canConnect: false,
-      connectHint: "Choose a port in Machine first.",
-    });
-  });
-
-  it("offers no Connect in the browser preview, only the desktop-app note", () => {
-    const { popover, machine } = setup();
-    machine.available = false;
-    machine.connected = false;
-    machine.state = disconnected;
-    expect(popover()).toMatchObject({
-      jog: false,
-      idle: false,
-      showConnect: false,
-      canConnect: false,
-      connectHint: PREVIEW_UNAVAILABLE,
-    });
+    expect(popover()).toEqual({ jog: false, idle: false, setUserOrigin: false });
   });
 
   it("needs a head position to set the user origin", () => {
-    const { control, machine } = setup();
-    expect(jogPopoverState(control, machine as ConnectionView, null).setUserOrigin).toBe(false);
+    const { control } = setup();
+    expect(jogPopoverState(control, null).setUserOrigin).toBe(false);
   });
 });
